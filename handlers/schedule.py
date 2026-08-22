@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 def register_schedule_handlers(app: Client):
     """Register handlers untuk schedule otomatis."""
 
-    @app.on_message(filters.command("schedule", prefixes="/") & filters.me)
+    @app.on_message(filters.command("schedule", prefixes="/") & (filters.me | filters.private))
     @authorize()
     async def handle_schedule(client: Client, message: Message):
         parts = message.text.split(maxsplit=3)

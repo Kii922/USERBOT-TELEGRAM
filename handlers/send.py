@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 def register_send_handlers(app: Client):
     """Register handlers untuk kirim pesan promosi."""
 
-    @app.on_message(filters.command("send", prefixes="/") & filters.me)
+    @app.on_message(filters.command("send", prefixes="/") & (filters.me | filters.private))
     @authorize()
     async def handle_send(client: Client, message: Message):
         """
@@ -71,7 +71,7 @@ def register_send_handlers(app: Client):
         # Tampilkan hasil
         await status_msg.edit_text(result.summary())
 
-    @app.on_message(filters.command("sendpreview", prefixes="/") & filters.me)
+    @app.on_message(filters.command("sendpreview", prefixes="/") & (filters.me | filters.private))
     @authorize()
     async def handle_send_preview(client: Client, message: Message):
         """

@@ -138,6 +138,14 @@ python bot.py
 /sendpreview <pesan>
 ```
 
+### 🔐 Manage Hak Akses (RBAC)
+```
+/adduser <id> [username]
+/deluser <id>
+/setrole <id> <role>
+/users
+```
+
 ---
 
 ## 📂 Struktur Project
@@ -199,14 +207,14 @@ Project ini masih dalam taham pengembangan, maaf saja kalau masih ada beberapa b
 
 ---
 
-## ⚙ Phase 2 — In Progress
+## ✔ Phase 2 — Done
 
 ![RBAC](https://img.shields.io/badge/system-RBAC-red?style=for-the-badge)
 ![Security](https://img.shields.io/badge/security-permission%20layer-important?style=for-the-badge)
 
 ### 🔐 Role-Based Access Control (RBAC)
 
-Sekarang lagi dibangun sistem permission biar bot gak bisa dipakai sembarangan orang.
+Sistem permission telah selesai dibangun! Sekarang bot bisa digunakan oleh banyak orang melalui Private Message (PM) namun tetap aman dan tidak bisa dipakai sembarangan orang.
 
 - 👑 **OWNER**
   - Full access tanpa batas

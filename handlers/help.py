@@ -77,11 +77,11 @@ Format: `HH:MM` (24 jam), contoh: `09:30`, `18:45`
 def register_help_handlers(app: Client):
     """Register handlers untuk help dan status."""
 
-    @app.on_message(filters.command("help", prefixes="/") & filters.me)
+    @app.on_message(filters.command("help", prefixes="/") & (filters.me | filters.private))
     async def handle_help(client: Client, message: Message):
         await message.reply(HELP_TEXT)
 
-    @app.on_message(filters.command("start", prefixes="/") & filters.me)
+    @app.on_message(filters.command("start", prefixes="/") & (filters.me | filters.private))
     async def handle_start(client: Client, message: Message):
         await message.reply(
             "**Selamat datang di Telegram Promo Bot!**\n\n"
@@ -89,7 +89,7 @@ def register_help_handlers(app: Client):
             "Ketik /help untuk melihat semua perintah yang tersedia."
         )
 
-    @app.on_message(filters.command("status", prefixes="/") & filters.me)
+    @app.on_message(filters.command("status", prefixes="/") & (filters.me | filters.private))
     @authorize()
     async def handle_status(client: Client, message: Message):
         from database import get_active_groups, get_all_groups, get_all_users

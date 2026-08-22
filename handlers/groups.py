@@ -27,7 +27,7 @@ def get_topic_id(message: Message):
 def register_group_handlers(app: Client):
     """Register handlers untuk manage grup target."""
 
-    @app.on_message(filters.command("groups", prefixes="/") & filters.me)
+    @app.on_message(filters.command("groups", prefixes="/") & (filters.me | filters.private))
     @authorize()
     async def handle_groups(client: Client, message: Message):
         parts = message.text.split(maxsplit=3)
@@ -54,7 +54,7 @@ def register_group_handlers(app: Client):
                 "Gunakan: /groups list | scan | add | remove | on | off | topic | topics"
             )
 
-    @app.on_message(filters.command("settopic", prefixes="/") & filters.me)
+    @app.on_message(filters.command("settopic", prefixes="/") & (filters.me | filters.private))
     @authorize()
     async def handle_settopic(client: Client, message: Message):
         if message.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
