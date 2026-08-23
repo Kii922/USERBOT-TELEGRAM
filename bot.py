@@ -34,7 +34,7 @@ logging.getLogger("asyncio").addFilter(
 )
 
 
-async def schedule_checker(client: Client):
+async def schedule_checker(client: Client, owner_id: int):
     """Background task untuk check dan execute scheduled messages."""
     logger.info("⏰ Schedule checker dimulai.")
     logger.info(f"🕐 Waktu sistem (Jakarta): {datetime.now(TIMEZONE).strftime('%Y-%m-%d %H:%M:%S')}")
@@ -77,6 +77,15 @@ async def schedule_checker(client: Client):
                                 # Update last sent time
                                 await update_schedule_sent(schedule_id)
                                 last_executed[execution_key] = True
+                                
+                                # Send notification to owner
+                                try:
+                                    notif_text = f"⏰ **Laporan Eksekusi Jadwal {schedule_time}**\n\n"
+                                    notif_text += f"**Pesan:**\n`{message_text[:100]}...`\n\n"
+                                    notif_text += result.summary()
+                                    await client.send_message(owner_id, notif_text)
+                                except Exception as notif_err:
+                                    logger.error(f"Gagal kirim notif schedule ke owner: {str(notif_err)}")
                                 
                                 logger.info(f"✅ Jadwal {schedule_id} tereksekusi. {len(result.success)} grup berhasil, {len(result.failed)} gagal.")
                             except Exception as e:
@@ -134,7 +143,7 @@ async def main():
     logger.info(f"⏰ Timezone: UTC+7 (Asia/Jakarta)")
 
     # Jalankan schedule checker sebagai background task
-    asyncio.create_task(schedule_checker(app))
+    asyncio.create_task(schedule_checker(app, owner_id))
 
     # Keep running
     await asyncio.Event().wait()
