@@ -2,6 +2,7 @@ import logging
 from pyrogram import Client, filters
 from pyrogram.types import Message
 from pyrogram.enums import ChatType
+from pyrogram import raw
 from database import (
     add_group,
     remove_group,
@@ -17,11 +18,48 @@ logger = logging.getLogger(__name__)
 
 
 def get_topic_id(message: Message):
-    return (
-        getattr(message, "message_thread_id", None)
-        or getattr(message, "reply_to_top_message_id", None)
-        or getattr(message, "reply_to_message_id", None)
-    )
+    """Ambil topic id forum dari sebuah pesan (best-effort untuk Pyrogram 2.0.106)."""
+    tid = getattr(message, "message_thread_id", None) or getattr(message, "reply_to_top_message_id", None)
+    if tid:
+        return tid
+    # Di grup forum, pesan di dalam topic punya reply_to_msg_id = id topic (tanpa reply_to_top_id)
+    chat = getattr(message, "chat", None)
+    if chat is not None and getattr(chat, "is_forum", False):
+        return getattr(message, "reply_to_message_id", None)
+    return None
+
+
+async def fetch_forum_topics(client: Client, chat_id: int):
+    """Daftar topic forum via raw API (Pyrogram 2.0.106 tidak punya get_forum_topics).
+
+    Return list objek dengan atribut .id dan .title, atau [] kalau gagal / bukan forum.
+    """
+    try:
+        peer = await client.resolve_peer(chat_id)
+        channel = getattr(peer, "channel", None)
+        if channel is None:
+            return []
+        res = await client.invoke(
+            raw.functions.channels.GetForumTopics(
+                channel=channel,
+                offset_date=0,
+                offset_id=0,
+                offset_topic=0,
+                limit=100,
+                q=None,
+            )
+        )
+        return [t for t in (getattr(res, "topics", None) or []) if getattr(t, "title", None) is not None]
+    except Exception as e:
+        logger.warning(f"Gagal ambil forum topics {chat_id}: {e}")
+        return []
+
+
+async def topic_title(client: Client, chat_id: int, topic_id: int) -> str:
+    for t in await fetch_forum_topics(client, chat_id):
+        if t.id == topic_id:
+            return t.title or f"Topic #{topic_id}"
+    return f"Topic #{topic_id}"
 
 
 def register_group_handlers(app: Client):
@@ -72,20 +110,8 @@ def register_group_handlers(app: Client):
         chat_id = message.chat.id
         topic_name = ""
 
-        try:
-            topics = await client.get_forum_topics(chat_id)
-            for topic in topics:
-                if topic.id == topic_id:
-                    topic_name = topic.title
-                    break
-        except Exception:
-            topic_name = f"Topic #{topic_id}"
-
-        success = await set_topic(
-            chat_id,
-            topic_id,
-            topic_name or f"Topic #{topic_id}"
-        )
+        topic_name = await topic_title(client, chat_id, topic_id)
+        success = await set_topic(chat_id, topic_id, topic_name)
 
         if success:
             await message.reply(
@@ -124,8 +150,20 @@ async def _add_group(client: Client, message: Message, parts: list[str]):
             title = ""
             is_forum = False
 
-        await add_group(chat_id, title, is_forum)
-        await message.reply(f"Grup **{title or chat_id}** ditambahkan!")
+        added = await add_group(chat_id, title, is_forum)
+
+        # Simpan topic jika ikut diberikan: /groups add <chat_id> <topic_id>
+        if topic_id is not None:
+            tname = await topic_title(client, chat_id, topic_id)
+            await set_topic(chat_id, topic_id, tname)
+            status = "ditambahkan" if added else "sudah ada (diperbarui)"
+            await message.reply(
+                f"Grup **{title or chat_id}** {status}!\n"
+                f"Topic: **{tname}** (ID: `{topic_id}`)"
+            )
+        else:
+            status = "ditambahkan" if added else "sudah ada (diperbarui)"
+            await message.reply(f"Grup **{title or chat_id}** {status}!")
 
     elif message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         chat_id = message.chat.id
@@ -141,16 +179,7 @@ async def _add_group(client: Client, message: Message, parts: list[str]):
         topic_name = ""
 
         if topic_id:
-            try:
-                topics = await client.get_forum_topics(chat_id)
-                for t in topics:
-                    if t.id == topic_id:
-                        topic_name = t.title
-                        break
-            except Exception:
-                pass
-
-            topic_name = topic_name or f"Topic #{topic_id}"
+            topic_name = await topic_title(client, chat_id, topic_id)
             await set_topic(chat_id, topic_id, topic_name)
 
             await message.reply(
@@ -204,8 +233,9 @@ async def _scan_groups(client: Client, message: Message):
             if dialog.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
                 try:
                     is_forum = getattr(dialog.chat, "is_forum", False) or False
-                    await add_group(dialog.chat.id, dialog.chat.title or "", is_forum)
-                    count += 1
+                    added = await add_group(dialog.chat.id, dialog.chat.title or "", is_forum)
+                    if added:
+                        count += 1
                 except Exception as e:
                     errors.append(str(e))
     except Exception as e:
@@ -215,7 +245,7 @@ async def _scan_groups(client: Client, message: Message):
     if errors:
         text += f"Errors: {len(errors)} (lihat log)"
     
-    await status_msg.edit(text)
+    await status_msg.edit_text(text)
 
 
 async def _remove_group(message: Message, parts: list[str]):
@@ -295,17 +325,12 @@ async def _set_topic(client: Client, message: Message, parts: list[str]):
         await message.reply("chat_id dan topic_id harus angka.")
         return
     
-    topic_name = f"Topic #{topic_id}"
-    
-    try:
-        topics = await client.get_forum_topics(chat_id)
-        for t in topics:
-            if t.id == topic_id:
-                topic_name = t.title
-                break
-    except Exception:
-        pass
-    
+    if topic_id == 0:
+        topic_name = "General"
+        topic_id = None
+    else:
+        topic_name = await topic_title(client, chat_id, topic_id)
+
     success = await set_topic(chat_id, topic_id, topic_name)
     if success:
         await message.reply(
@@ -328,14 +353,16 @@ async def _list_topics(client: Client, message: Message, parts: list[str]):
         await message.reply("chat_id harus angka.")
         return
     
-    try:
-        topics = await client.get_forum_topics(chat_id)
-        text = "**Daftar Topics:**\n\n"
-        for i, topic in enumerate(topics, 1):
-            text += f"{i}. {topic.title} (ID: `{topic.id}`)\n"
-        await message.reply(text)
-    except Exception as e:
-        await message.reply(f"Error: {str(e)}")
+    topics = await fetch_forum_topics(client, chat_id)
+    if not topics:
+        await message.reply(
+            "Tidak ada topic yang bisa dibaca (grup bukan forum atau bot belum jadi member)."
+        )
+        return
+    text = "**Daftar Topics:**\n\n"
+    for i, topic in enumerate(topics, 1):
+        text += f"{i}. {topic.title} (ID: `{topic.id}`)\n"
+    await message.reply(text)
 
 
 def register_all_handlers(app: Client):

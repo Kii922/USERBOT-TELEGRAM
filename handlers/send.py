@@ -68,8 +68,11 @@ def register_send_handlers(app: Client):
             progress_callback=on_progress,
         )
 
-        # Tampilkan hasil
-        await status_msg.edit_text(result.summary())
+        # Tampilkan hasil (potong biar tidak melebihi batas 4096 karakter Telegram)
+        summary = result.summary()
+        if len(summary) > 3900:
+            summary = summary[:3900] + "\n... (dipotong)"
+        await status_msg.edit_text(summary)
 
     @app.on_message(filters.command("sendpreview", prefixes="/") & (filters.me | filters.private))
     @authorize()

@@ -45,15 +45,11 @@ Reply media + `/send <caption>` — Forward media + caption baru
 Bot akan kirim pesan ke semua grup target pada jam yang ditentukan setiap hari.
 Format: `HH:MM` (24 jam), contoh: `09:30`, `18:45`
 
-**User Registration (Owner Only):**
-`/register @username` — Register user baru dengan role 'user'
-`/register @username admin` — Register user sebagai 'admin'
-`/unregister @username` — Hapus user dari registrasi
-`/users` — Lihat daftar semua user terdaftar
-`/users promote @username` — Jadikan user sebagai admin
-`/users demote @username` — Cabut admin privilege
-`/users ban @username` — Nonaktifkan user
-`/users unban @username` — Aktifkan user kembali
+**Manajemen User (RBAC):**
+`/adduser <user_id> [username]` — Tambah user (role user)
+`/deluser <user_id>` — Hapus user terdaftar
+`/setrole <user_id> <admin|user|blacklist>` — Ubah role (owner)
+`/users` — Lihat semua user terdaftar
 
 **Catatan:**
 • Gunakan **nomor urutan** (1,2,3...) untuk remove/on/off, bukan ID

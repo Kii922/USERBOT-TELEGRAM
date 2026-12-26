@@ -34,71 +34,75 @@ logging.getLogger("asyncio").addFilter(
 )
 
 
+def _is_due(now_hm: str, schedule_time: str, max_late_minutes: int = 1) -> bool:
+    """True jika jadwal HH:MM sudah jatuh tempo sekarang atau telat <= max_late_minutes.
+
+    Toleransi ini mencegah jadwal terlewat kalau loop sempat tidur/restart lewat 1 menit.
+    """
+    try:
+        sh, sm = map(int, schedule_time.split(":"))
+        nh, nm = map(int, now_hm.split(":"))
+    except (ValueError, AttributeError):
+        return False
+    sched = sh * 60 + sm
+    now = nh * 60 + nm
+    delta = (now - sched) % (24 * 60)
+    return 0 <= delta <= max_late_minutes
+
+
 async def schedule_checker(client: Client, owner_id: int):
     """Background task untuk check dan execute scheduled messages."""
     logger.info("⏰ Schedule checker dimulai.")
     logger.info(f"🕐 Waktu sistem (Jakarta): {datetime.now(TIMEZONE).strftime('%Y-%m-%d %H:%M:%S')}")
-    last_executed = {}  # Untuk track jadwal yang sudah dijalankan hari ini
+    last_executed = {}  # key: "id_YYYY-MM-DD" -> True
 
     while True:
         try:
             now = datetime.now(TIMEZONE)
             current_time = now.strftime("%H:%M")
             current_date = now.strftime("%Y-%m-%d")
-            
+
+            # Bersihkan catatan eksekusi hari-hari sebelumnya biar memori tidak menumpuk
+            for key in [k for k in last_executed if not k.endswith(current_date)]:
+                last_executed.pop(key, None)
+
             schedules = await get_active_schedules()
-            
-            if schedules:
-                logger.debug(f"⏰ Schedule check: {current_time} - Found {len(schedules)} active schedules")
-            
+
             for schedule_id, message_text, schedule_time in schedules:
-                # Buat unique key untuk track execution per hari
+                if not _is_due(current_time, schedule_time):
+                    continue
+
                 execution_key = f"{schedule_id}_{current_date}"
-                
-                # Cek apakah waktu sesuai (toleransi untuk menghindari miss)
+                if execution_key in last_executed:
+                    continue
+
+                # Tandai dulu supaya tidak dobel kalau loop/network lambat
+                last_executed[execution_key] = True
                 try:
-                    sched_hour, sched_min = map(int, schedule_time.split(":"))
-                    curr_hour, curr_min = map(int, current_time.split(":"))
-                    
-                    # Cek apakah waktu match (sama atau 1 menit sebelumnya)
-                    time_match = False
-                    if sched_hour == curr_hour and sched_min == curr_min:
-                        time_match = True
-                    
-                    if time_match:
-                        # Cek apakah sudah dijalankan hari ini
-                        if execution_key not in last_executed:
-                            try:
-                                logger.info(f"⏰ Menjalankan jadwal {schedule_id} ({schedule_time}): {message_text[:50]}")
-                                
-                                # Kirim pesan ke semua grup
-                                result = await send_to_groups(client, message_text)
-                                
-                                # Update last sent time
-                                await update_schedule_sent(schedule_id)
-                                last_executed[execution_key] = True
-                                
-                                # Send notification to owner
-                                try:
-                                    notif_text = f"⏰ **Laporan Eksekusi Jadwal {schedule_time}**\n\n"
-                                    notif_text += f"**Pesan:**\n`{message_text[:100]}...`\n\n"
-                                    notif_text += result.summary()
-                                    await client.send_message(owner_id, notif_text)
-                                except Exception as notif_err:
-                                    logger.error(f"Gagal kirim notif schedule ke owner: {str(notif_err)}")
-                                
-                                logger.info(f"✅ Jadwal {schedule_id} tereksekusi. {len(result.success)} grup berhasil, {len(result.failed)} gagal.")
-                            except Exception as e:
-                                logger.error(f"❌ Error saat execute jadwal {schedule_id}: {str(e)}")
-                        
-                except (ValueError, IndexError) as e:
-                    logger.error(f"Error parsing time untuk jadwal {schedule_id}: {schedule_time} - {str(e)}")
-            
-            # Sleep 10 detik untuk balance antara responsivitas dan resource
-            await asyncio.sleep(10)
+                    logger.info(f"⏰ Menjalankan jadwal {schedule_id} ({schedule_time}): {message_text[:50]}")
+                    result = await send_to_groups(client, message_text)
+                    await update_schedule_sent(schedule_id)
+
+                    notif_text = (
+                        f"⏰ **Jadwal terkirim**\n"
+                        f"ID: `{schedule_id}` | Jam: **{schedule_time}**\n"
+                        f"Terkirim: **{len(result.success)}/{result.total}**\n"
+                        f"Pesan: `{message_text[:120]}`"
+                    )
+                    try:
+                        await client.send_message(owner_id, notif_text)
+                    except Exception as notif_err:
+                        logger.error(f"Gagal kirim notif schedule ke owner: {notif_err}")
+
+                except Exception as send_err:
+                    logger.error(f"Gagal menjalankan jadwal {schedule_id}: {send_err}")
+                    # Izinkan retry di menit berikutnya kalau gagal
+                    last_executed.pop(execution_key, None)
+
         except Exception as e:
             logger.error(f"Error di schedule_checker: {str(e)}")
-            await asyncio.sleep(10)
+
+        await asyncio.sleep(10)
 
 
 async def main():

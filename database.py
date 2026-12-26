@@ -50,54 +50,32 @@ async def init_db():
             )
         """)
         await db.commit()
-        # Migrasi: tambah kolom topic jika belum ada (untuk database lama)
-        try:
-            await db.execute("ALTER TABLE target_groups ADD COLUMN topic_id INTEGER DEFAULT NULL")
-            await db.execute("ALTER TABLE target_groups ADD COLUMN topic_name TEXT DEFAULT ''")
-            await db.execute("ALTER TABLE target_groups ADD COLUMN is_forum INTEGER DEFAULT 0")
-            await db.execute("ALTER TABLE send_log ADD COLUMN topic_id INTEGER DEFAULT NULL")
-            await db.commit()
-        except Exception:
-            pass
-        
-        # Migrasi: buat table scheduled_messages jika belum ada
-        try:
-            await db.execute("SELECT 1 FROM scheduled_messages LIMIT 1")
-        except Exception:
-            try:
-                await db.execute("""
-                    CREATE TABLE IF NOT EXISTS scheduled_messages (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        message_text TEXT NOT NULL,
-                        schedule_time TEXT NOT NULL,
-                        is_active INTEGER DEFAULT 1,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        last_sent TIMESTAMP DEFAULT NULL
-                    )
-                """)
-                await db.commit()
-            except Exception:
-                pass
-        
-        # Migrasi: buat table registered_users jika belum ada
-        try:
-            await db.execute("SELECT 1 FROM registered_users LIMIT 1")
-        except Exception:
-            try:
-                await db.execute("""
-                    CREATE TABLE IF NOT EXISTS registered_users (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        user_id INTEGER UNIQUE NOT NULL,
-                        username TEXT DEFAULT '',
-                        role TEXT DEFAULT 'user',
-                        is_active INTEGER DEFAULT 1,
-                        registered_by INTEGER,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    )
-                """)
-                await db.commit()
-            except Exception:
-                pass
+        # Migrasi kolom (satu per satu supaya kolom lain tetap ditambah walau ada yang sudah ada)
+        await _migrate_columns(db)
+
+
+async def _migrate_columns(db):
+    """Tambah kolom baru untuk database lama dengan aman (cek PRAGMA dulu)."""
+    migrations = {
+        "target_groups": [
+            ("topic_id", "INTEGER DEFAULT NULL"),
+            ("topic_name", "TEXT DEFAULT ''"),
+            ("is_forum", "INTEGER DEFAULT 0"),
+        ],
+        "send_log": [
+            ("topic_id", "INTEGER DEFAULT NULL"),
+        ],
+    }
+    for table, columns in migrations.items():
+        cursor = await db.execute(f"PRAGMA table_info({table})")
+        existing = {row[1] for row in await cursor.fetchall()}
+        for name, ddl in columns:
+            if name not in existing:
+                try:
+                    await db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+                except Exception as e:
+                    print(f"[MIGRASI] gagal tambah {table}.{name}: {e}")
+    await db.commit()
 
 
 async def add_group(chat_id: int, title: str = "", is_forum: bool = False) -> bool:

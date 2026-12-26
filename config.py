@@ -4,8 +4,15 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Telegram API credentials (dari https://my.telegram.org)
-API_ID = int(os.getenv("API_ID", "0"))
-API_HASH = os.getenv("API_HASH", "")
+def _to_int(value, default: int = 0) -> int:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+API_ID = _to_int(os.getenv("API_ID", "0"))
+API_HASH = os.getenv("API_HASH", "").strip()
 
 # Timezone
 TIMEZONE = os.getenv("TIMEZONE", "Asia/Jakarta")

@@ -79,14 +79,15 @@ async def _add_schedule(message: Message, parts: list[str]):
     time = parts[2]
     msg_text = message.text.split(maxsplit=3)[3]
 
-    # Validasi format HH:MM
+    # Validasi + normalisasi format HH:MM (biar "9:5" jadi "09:05")
     try:
-        hours, minutes = map(int, time.split(":"))
+        hours, minutes = map(int, parts[2].split(":"))
         if not (0 <= hours < 24 and 0 <= minutes < 60):
             raise ValueError
     except (ValueError, IndexError):
         await message.reply("Format jam tidak valid. Gunakan HH:MM (contoh: 09:30)")
         return
+    time = f"{hours:02d}:{minutes:02d}"
 
     schedule_id = await add_schedule(msg_text, time)
     await message.reply(
