@@ -5,6 +5,10 @@ from auth import authorize
 
 HELP_TEXT = """**Telegram Promo Bot — Panduan**
 
+**Panel Tombol (disarankan):**
+`/menu` — Buka panel interaktif (semua fitur lewat tombol)
+`/batal` — Batalkan input tombol yang sedang berjalan
+
 **Kirim Pesan:**
 `/send <pesan>` — Kirim teks ke semua grup target
 Reply media + `/send` — Forward media ke semua grup
@@ -89,7 +93,8 @@ def register_help_handlers(app: Client):
         await message.reply(
             "**Selamat datang di Telegram Promo Bot!**\n\n"
             "Bot ini membantu kamu mengirim pesan promosi ke beberapa grup sekaligus.\n\n"
-            "Ketik /help untuk melihat semua perintah yang tersedia."
+            "Ketik /menu untuk buka panel tombol interaktif.\n"
+            "Ketik /help untuk melihat semua perintah."
         )
 
     @app.on_message(filters.command("status", prefixes="/") & (filters.me | filters.private))

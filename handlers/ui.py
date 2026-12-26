@@ -1,0 +1,488 @@
+import logging
+from pyrogram import Client, filters
+from pyrogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from auth import check_authorization, OWNER_ID
+import auth
+from database import (
+    get_active_groups,
+    get_all_groups,
+    get_clusters_summary,
+    get_groups_by_cluster,
+    set_group_cluster,
+    add_group,
+    remove_group,
+    toggle_group,
+    add_schedule,
+    get_all_schedules,
+    remove_schedule,
+    toggle_schedule,
+    register_user,
+    unregister_user,
+    set_user_role,
+    get_all_users,
+    is_user_registered,
+    get_user_role,
+)
+from sender import send_to_groups
+
+logger = logging.getLogger(__name__)
+
+# State input teks dari tombol: user_id -> {'action': str, 'msg': Message}
+_pending: dict[int, dict] = {}
+
+
+def _kb(rows):
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton(text, callback_data=data) for text, data in row] for row in rows]
+    )
+
+
+def _is_admin_or_owner(user_id: int) -> bool:
+    return user_id == auth.OWNER_ID
+
+
+async def _allowed(user_id: int) -> bool:
+    try:
+        return await check_authorization(user_id)
+    except Exception:
+        return user_id == auth.OWNER_ID
+
+
+def _menu_text() -> str:
+    return (
+        "**🤖 Panel Promo Bot**\n\n"
+        "Pilih menu di bawah ini (semua bisa lewat tombol, tanpa ngetik command):"
+    )
+
+
+def _menu_kb():
+    return _kb([
+        [("📤 Kirim Pesan", "ui:send"), ("🗂 Kelola Grup", "ui:groups")],
+        [("🧩 Cluster", "ui:clusters"), ("⏰ Jadwal", "ui:schedules")],
+        [("👥 User", "ui:users"), ("📊 Status", "ui:status")],
+        [("❓ Bantuan", "ui:help")],
+    ])
+
+
+def register_ui_handlers(app: Client):
+    # ---------------- /menu ----------------
+    @app.on_message(filters.command("menu", prefixes="/") & (filters.me | filters.private))
+    async def cmd_menu(client: Client, message: Message):
+        if not await _allowed(message.from_user.id):
+            return await message.reply("❌ Anda belum terdaftar.")
+        await message.reply(_menu_text(), reply_markup=_menu_kb())
+
+    # ---------------- terima input teks dari tombol ----------------
+    @app.on_message((filters.me | filters.private) & filters.text)
+    async def ui_text_input(client: Client, message: Message):
+        text = (message.text or "").strip()
+        if text.startswith("/"):
+            return
+        uid = message.from_user.id if message.from_user else message.chat.id
+        st = _pending.get(uid)
+        if not st:
+            return
+        _pending.pop(uid, None)
+        action, src = st["action"], st["msg"]
+        try:
+            if action == "send":
+                target_msg = await message.reply("Mengirim ke grup target...")
+                result = await send_to_groups(client, text)
+                summary = result.summary()
+                if len(summary) > 3900:
+                    summary = summary[:3900] + "\n... (dipotong)"
+                await target_msg.edit_text(summary)
+                await src.edit_text("✅ Pesan selesai dikirim.", reply_markup=_kb([[("🔙 Menu Utama", "ui:menu")]]))
+
+            elif action == "group_add":
+                parts = text.split()
+                chat_id = int(parts[0])
+                topic_id = int(parts[1]) if len(parts) > 1 else None
+                cluster = int(parts[2]) if len(parts) > 2 else 1
+                title = ""
+                try:
+                    chat = await client.get_chat(chat_id)
+                    title = chat.title or ""
+                except Exception:
+                    pass
+                await add_group(chat_id, title, False)
+                if topic_id is not None:
+                    from database import set_topic
+                    await set_topic(chat_id, topic_id, f"Topic #{topic_id}")
+                if cluster != 1:
+                    await set_group_cluster(chat_id, cluster)
+                await src.edit_text(
+                    f"✅ Grup `{chat_id}` ditambahkan (Cluster {cluster}).",
+                    reply_markup=_kb([[("🔙 Kelola Grup", "ui:groups")]]),
+                )
+
+            elif action == "cluster_set":
+                parts = text.split()
+                chat_id, cluster = int(parts[0]), int(parts[1])
+                ok = await set_group_cluster(chat_id, cluster)
+                msg = f"✅ Grup `{chat_id}` → Cluster {cluster}." if ok else f"❌ Grup `{chat_id}` tidak ditemukan."
+                await src.edit_text(msg, reply_markup=_kb([[("🔙 Cluster", "ui:clusters")]]))
+
+            elif action == "sched_add":
+                # format: <cluster> <HH:MM> <pesan>  (cluster boleh kosong -> 1)
+                parts = text.split(maxsplit=2)
+                cluster = 1
+                if ":" not in parts[0]:
+                    cluster = int(parts[0])
+                    parts = parts[1:]
+                    if len(parts) < 2:
+                        await src.edit_text("Format: `<cluster> <HH:MM> <pesan>`",
+                                            reply_markup=_kb([[("🔙 Jadwal", "ui:schedules")]]))
+                        return
+                time_raw, msg_text = parts[0], parts[1]
+                hh, mm = map(int, time_raw.split(":"))
+                if not (0 <= hh < 24 and 0 <= mm < 60):
+                    raise ValueError("jam")
+                stime = f"{hh:02d}:{mm:02d}"
+                sid = await add_schedule(msg_text, stime, cluster)
+                await src.edit_text(
+                    f"✅ Jadwal ditambahkan\nID: `{sid}` | Cluster **{cluster}** | Jam **{stime}**\nPesan: `{msg_text}`",
+                    reply_markup=_kb([[("🔙 Jadwal", "ui:schedules")]]),
+                )
+
+            elif action == "user_add":
+                parts = text.split(maxsplit=1)
+                target = int(parts[0])
+                username = parts[1].strip().lstrip("@") if len(parts) > 1 else ""
+                ok = await register_user(target, username, "user", uid)
+                msg = f"✅ User `{target}` ditambahkan." if ok else f"⚠️ User `{target}` sudah terdaftar."
+                await src.edit_text(msg, reply_markup=_kb([[("🔙 User", "ui:users")]]))
+
+            elif action == "user_del":
+                target = int(text.split()[0])
+                ok = await unregister_user(target)
+                msg = f"✅ User `{target}` dihapus." if ok else f"⚠️ User `{target}` tidak ditemukan."
+                await src.edit_text(msg, reply_markup=_kb([[("🔙 User", "ui:users")]]))
+
+            elif action == "user_role":
+                parts = text.split()
+                target, role = int(parts[0]), parts[1].lower()
+                if role not in ("admin", "user", "blacklist"):
+                    await src.edit_text("Role harus: admin / user / blacklist",
+                                        reply_markup=_kb([[("🔙 User", "ui:users")]]))
+                    return
+                ok = await set_user_role(target, role)
+                msg = f"✅ Role `{target}` → `{role}`." if ok else f"⚠️ User `{target}` belum terdaftar."
+                await src.edit_text(msg, reply_markup=_kb([[("🔙 User", "ui:users")]]))
+
+        except Exception as e:
+            logger.error(f"UI input {action} error: {e}")
+            try:
+                await src.edit_text(
+                    f"❌ Gagal: {e}",
+                    reply_markup=_kb([[("🔙 Menu Utama", "ui:menu")]]),
+                )
+            except Exception:
+                pass
+
+    # ---------------- tombol callback ----------------
+    @app.on_callback_query(filters.regex(r"^ui:"))
+    async def ui_callback(client: Client, cq: CallbackQuery):
+        data = cq.data
+        uid = cq.from_user.id if cq.from_user else cq.message.chat.id
+
+        if not await _allowed(uid):
+            return await cq.answer("Anda belum terdaftar", show_alert=True)
+
+        try:
+            await cq.answer()
+        except Exception:
+            pass
+
+        if data == "ui:menu":
+            _pending.pop(uid, None)
+            return await cq.message.edit_text(_menu_text(), reply_markup=_menu_kb())
+
+        if data == "ui:help":
+            from handlers.help import HELP_TEXT
+            return await cq.message.edit_text(
+                HELP_TEXT[:4000], reply_markup=_kb([[("🔙 Menu Utama", "ui:menu")]])
+            )
+
+        if data == "ui:status":
+            all_groups = await get_all_groups()
+            active = await get_active_groups()
+            users = await get_all_users()
+            ring = await get_clusters_summary()
+            cluster_txt = ", ".join(f"C{c}: {a}/{t} grup" for c, t, a in ring) or "-"
+            return await cq.message.edit_text(
+                "**📊 Status Bot**\n\n"
+                f"**Grup Target:** {len(active)} aktif / {len(all_groups)} total\n"
+                f"**Cluster:** {cluster_txt}\n"
+                f"**User Terdaftar:** {len(users)}\n\n"
+                "Bot berjalan normal ✅",
+                reply_markup=_kb([[("🔄 Refresh", "ui:status")], [("🔙 Menu Utama", "ui:menu")]]),
+            )
+
+        # ---------- Kirim Pesan ----------
+        if data == "ui:send":
+            _pending[uid] = {"action": "send", "msg": cq.message}
+            return await cq.message.edit_text(
+                "**📤 Kirim Pesan Promosi**\n\n"
+                "Kirim pesan yang mau dipromosikan sekarang (langsung ketik di chat ini).\n"
+                "Teks itu akan dikirim ke SEMUA grup aktif (semua cluster).\n\n"
+                "Ketik /batal untuk membatalkan.",
+                reply_markup=_kb([[("🔙 Menu Utama", "ui:menu")]]),
+            )
+
+        # ---------- Kelola Grup ----------
+        if data == "ui:groups":
+            groups = await get_all_groups()
+            aktif = sum(1 for g in groups if g[2])
+            return await cq.message.edit_text(
+                f"**🗂 Kelola Grup**\n\nTotal: {len(groups)} grup | Aktif: {aktif}",
+                reply_markup=_kb([
+                    [("📋 Daftar Grup", "ui:groups_list"), ("🔎 Scan Grup", "ui:groups_scan")],
+                    [("➕ Tambah Grup", "ui:groups_add")],
+                    [("🔙 Menu Utama", "ui:menu")],
+                ]),
+            )
+
+        if data == "ui:groups_list":
+            groups = await get_all_groups()
+            if not groups:
+                txt = "Belum ada grup target."
+            else:
+                txt = "**Daftar Grup Target:**\n\n"
+                for i, (cid, title, is_active, topic_id, topic_name, is_forum, cluster) in enumerate(groups, 1):
+                    txt += (
+                        f"{i}. {'✅' if is_active else '❌'} {title or cid} "
+                        f"(ID: `{cid}`) — Cluster **{cluster}**\n"
+                    )
+                    if topic_name:
+                        txt += f"   └─ {topic_name}\n"
+                txt = txt[:4000]
+            rows = [[("🔙 Kelola Grup", "ui:groups")]]
+            # tombol toggle untuk 6 grup pertama
+            for g in groups[:6]:
+                cid, title, is_active = g[0], g[1], g[2]
+                rows.append([(
+                    f"{'⏸ Nonaktifkan' if is_active else '▶️ Aktifkan'} {title or cid}",
+                    f"ui:gtoggle:{cid}:{0 if is_active else 1}",
+                )])
+            return await cq.message.edit_text(txt, reply_markup=_kb(rows))
+
+        if data.startswith("ui:gtoggle:"):
+            _, _, cid, val = data.split(":")
+            await toggle_group(int(cid), int(val))
+            data = "ui:groups_list"
+            groups = await get_all_groups()
+            txt = "**Daftar Grup Target:**\n\n"
+            for i, (c, title, is_active, topic_id, topic_name, is_forum, cluster) in enumerate(groups, 1):
+                txt += f"{i}. {'✅' if is_active else '❌'} {title or c} (ID: `{c}`) — Cluster **{cluster}**\n"
+            rows = [[("🔙 Kelola Grup", "ui:groups")]]
+            for g in groups[:6]:
+                c, title, is_active = g[0], g[1], g[2]
+                rows.append([(
+                    f"{'⏸ Nonaktifkan' if is_active else '▶️ Aktifkan'} {title or c}",
+                    f"ui:gtoggle:{c}:{0 if is_active else 1}",
+                )])
+            return await cq.message.edit_text(txt[:4000], reply_markup=_kb(rows))
+
+        if data == "ui:groups_scan":
+            await cq.message.edit_text("🔎 Scanning grup...")
+            from pyrogram.enums import ChatType
+            added, updated = 0, 0
+            async for dialog in client.get_dialogs():
+                if dialog.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+                    try:
+                        is_forum = getattr(dialog.chat, "is_forum", False) or False
+                        ok = await add_group(dialog.chat.id, dialog.chat.title or "", is_forum)
+                        if ok:
+                            added += 1
+                        else:
+                            updated += 1
+                    except Exception:
+                        pass
+            return await cq.message.edit_text(
+                f"✅ Scan selesai!\n\nGrup baru: **{added}**\nSudah ada (diperbarui): **{updated}**",
+                reply_markup=_kb([[("🔙 Kelola Grup", "ui:groups")], [("🔙 Menu Utama", "ui:menu")]]),
+            )
+
+        if data == "ui:groups_add":
+            _pending[uid] = {"action": "group_add", "msg": cq.message}
+            return await cq.message.edit_text(
+                "**➕ Tambah Grup**\n\n"
+                "Kirim dengan format:\n"
+                "`chat_id`\n"
+                "`chat_id topic_id`\n"
+                "`chat_id topic_id cluster`\n\n"
+                "Contoh: `-1001234567890` atau `-1001234567890 25 2`",
+                reply_markup=_kb([[("🔙 Kelola Grup", "ui:groups")]]),
+            )
+
+        # ---------- Cluster ----------
+        if data == "ui:clusters":
+            ring = await get_clusters_summary()
+            if not ring:
+                txt = "Belum ada grup. Tambahkan grup dulu."
+                rows = [[("🔙 Menu Utama", "ui:menu")]]
+            else:
+                txt = "**🧩 Cluster Promosi**\n\n"
+                rows = []
+                for cluster, total, aktif in ring:
+                    txt += f"• Cluster **{cluster}** — {aktif}/{total} grup aktif\n"
+                    rows.append([(f"📋 Lihat Cluster {cluster}", f"ui:cluster:{cluster}")])
+                rows.append([("✏️ Pindah Grup ke Cluster", "ui:cluster_set")])
+                rows.append([("🔙 Menu Utama", "ui:menu")])
+            return await cq.message.edit_text(txt, reply_markup=_kb(rows))
+
+        if data.startswith("ui:cluster:"):
+            cluster = int(data.split(":")[2])
+            rows = await get_groups_by_cluster(cluster)
+            if not rows:
+                txt = f"Cluster **{cluster}** belum ada grup."
+            else:
+                txt = f"**Cluster {cluster}** ({len(rows)} grup):\n\n"
+                for i, (cid, title, is_active, topic_id, topic_name) in enumerate(rows, 1):
+                    txt += f"{i}. {'✅' if is_active else '❌'} {title or cid} (ID: `{cid}`)\n"
+            return await cq.message.edit_text(
+                txt[:4000],
+                reply_markup=_kb([[("🔙 Cluster", "ui:clusters")], [("🔙 Menu Utama", "ui:menu")]]),
+            )
+
+        if data == "ui:cluster_set":
+            _pending[uid] = {"action": "cluster_set", "msg": cq.message}
+            return await cq.message.edit_text(
+                "**✏️ Pindah Grup ke Cluster**\n\n"
+                "Kirim: `<chat_id> <no_cluster>`\n"
+                "Contoh: `-1001234567890 2`",
+                reply_markup=_kb([[("🔙 Cluster", "ui:clusters")]]),
+            )
+
+        # ---------- Jadwal ----------
+        if data == "ui:schedules":
+            schedules = await get_all_schedules()
+            rows = [[("➕ Tambah Jadwal", "ui:sched_add")]]
+            if not schedules:
+                txt = "**⏰ Jadwal Pesan**\n\nBelum ada jadwal."
+            else:
+                txt = "**⏰ Daftar Jadwal Pesan**\n\n"
+                for i, (sid, mtext, stime, is_active, cluster) in enumerate(schedules, 1):
+                    preview = mtext[:40] + ("..." if len(mtext) > 40 else "")
+                    txt += f"{i}. {'✅' if is_active else '❌'} **{stime}** (Cluster {cluster}) — `{preview}`\n"
+                    rows.append([
+                        (f"{'⏸ Off' if is_active else '▶️ On'} #{i}", f"ui:sched_toggle:{sid}:{0 if is_active else 1}"),
+                        (f"🧪 Test #{i}", f"ui:sched_test:{sid}"),
+                        (f"🗑 Hapus #{i}", f"ui:sched_del:{sid}"),
+                    ])
+            rows.append([("🔙 Menu Utama", "ui:menu")])
+            return await cq.message.edit_text(txt[:4000], reply_markup=_kb(rows))
+
+        if data == "ui:sched_add":
+            _pending[uid] = {"action": "sched_add", "msg": cq.message}
+            return await cq.message.edit_text(
+                "**➕ Tambah Jadwal**\n\n"
+                "Format: `<cluster> <HH:MM> <pesan>`\n"
+                "Contoh: `1 10:00 Promo pagi`\n"
+                "Contoh: `2 05:00 Promo subuh`\n\n"
+                "Kalau tanpa cluster, otomatis Cluster 1: `10:00 Promo pagi`",
+                reply_markup=_kb([[("🔙 Jadwal", "ui:schedules")]]),
+            )
+
+        if data.startswith("ui:sched_toggle:"):
+            _, _, sid, val = data.split(":")
+            await toggle_schedule(int(sid), bool(int(val)))
+            # render ulang daftar
+            schedules = await get_all_schedules()
+            rows = [[("➕ Tambah Jadwal", "ui:sched_add")]]
+            txt = "**⏰ Daftar Jadwal Pesan**\n\n"
+            for i, (s_id, mtext, stime, is_active, cluster) in enumerate(schedules, 1):
+                preview = mtext[:40] + ("..." if len(mtext) > 40 else "")
+                txt += f"{i}. {'✅' if is_active else '❌'} **{stime}** (Cluster {cluster}) — `{preview}`\n"
+                rows.append([
+                    (f"{'⏸ Off' if is_active else '▶️ On'} #{i}", f"ui:sched_toggle:{s_id}:{0 if is_active else 1}"),
+                    (f"🧪 Test #{i}", f"ui:sched_test:{s_id}"),
+                    (f"🗑 Hapus #{i}", f"ui:sched_del:{s_id}"),
+                ])
+            rows.append([("🔙 Menu Utama", "ui:menu")])
+            return await cq.message.edit_text(txt[:4000], reply_markup=_kb(rows))
+
+        if data.startswith("ui:sched_del:"):
+            sid = int(data.split(":")[2])
+            await remove_schedule(sid)
+            schedules = await get_all_schedules()
+            rows = [[("➕ Tambah Jadwal", "ui:sched_add")]]
+            txt = "**⏰ Daftar Jadwal Pesan**\n\n" if schedules else "**⏰ Jadwal Pesan**\n\nBelum ada jadwal."
+            for i, (s_id, mtext, stime, is_active, cluster) in enumerate(schedules, 1):
+                preview = mtext[:40] + ("..." if len(mtext) > 40 else "")
+                txt += f"{i}. {'✅' if is_active else '❌'} **{stime}** (Cluster {cluster}) — `{preview}`\n"
+                rows.append([
+                    (f"{'⏸ Off' if is_active else '▶️ On'} #{i}", f"ui:sched_toggle:{s_id}:{0 if is_active else 1}"),
+                    (f"🧪 Test #{i}", f"ui:sched_test:{s_id}"),
+                    (f"🗑 Hapus #{i}", f"ui:sched_del:{s_id}"),
+                ])
+            rows.append([("🔙 Menu Utama", "ui:menu")])
+            return await cq.message.edit_text(txt[:4000], reply_markup=_kb(rows))
+
+        if data.startswith("ui:sched_test:"):
+            sid = int(data.split(":")[2])
+            schedules = await get_all_schedules()
+            target = next((x for x in schedules if x[0] == sid), None)
+            if not target:
+                return await cq.answer("Jadwal tidak ditemukan", show_alert=True)
+            _, mtext, stime, is_active, cluster = target
+            await cq.message.edit_text(f"🧪 Testing jadwal **{stime}** (Cluster {cluster})...")
+            result = await send_to_groups(client, mtext, cluster=cluster)
+            return await cq.message.edit_text(
+                f"✅ Test selesai!\n\nJam: **{stime}** | Cluster **{cluster}**\n"
+                f"Terkirim: **{len(result.success)}/{result.total}**",
+                reply_markup=_kb([[("🔙 Jadwal", "ui:schedules")], [("🔙 Menu Utama", "ui:menu")]]),
+            )
+
+        # ---------- User ----------
+        if data == "ui:users":
+            users = await get_all_users()
+            rows = [
+                [("📋 Daftar User", "ui:users_list"), ("➕ Tambah User", "ui:users_add")],
+                [("🗑 Hapus User", "ui:users_del"), ("🎭 Ubah Role", "ui:users_role")],
+                [("🔙 Menu Utama", "ui:menu")],
+            ]
+            return await cq.message.edit_text(
+                f"**👥 Manajemen User (RBAC)**\n\nTotal user terdaftar: {len(users)}",
+                reply_markup=_kb(rows),
+            )
+
+        if data == "ui:users_list":
+            users = await get_all_users()
+            txt = "👥 **Daftar User:**\n\n" if users else "Belum ada user terdaftar."
+            for uid_, username, role, is_active in users:
+                txt += f"• `{uid_}` (@{username or '-'}) | {role} | {'✅' if is_active else '❌'}\n"
+            return await cq.message.edit_text(
+                txt[:4000], reply_markup=_kb([[("🔙 User", "ui:users")]])
+            )
+
+        if data == "ui:users_add":
+            _pending[uid] = {"action": "user_add", "msg": cq.message}
+            return await cq.message.edit_text(
+                "**➕ Tambah User**\n\nKirim: `<user_id> [username]`\nContoh: `123456789 budi`",
+                reply_markup=_kb([[("🔙 User", "ui:users")]]),
+            )
+
+        if data == "ui:users_del":
+            _pending[uid] = {"action": "user_del", "msg": cq.message}
+            return await cq.message.edit_text(
+                "**🗑 Hapus User**\n\nKirim: `<user_id>`",
+                reply_markup=_kb([[("🔙 User", "ui:users")]]),
+            )
+
+        if data == "ui:users_role":
+            _pending[uid] = {"action": "user_role", "msg": cq.message}
+            return await cq.message.edit_text(
+                "**🎭 Ubah Role**\n\nKirim: `<user_id> <admin|user|blacklist>`",
+                reply_markup=_kb([[("🔙 User", "ui:users")]]),
+            )
+
+    # ---------------- /batal ----------------
+    @app.on_message(filters.command("batal", prefixes="/") & (filters.me | filters.private))
+    async def cmd_batal(client: Client, message: Message):
+        uid = message.from_user.id if message.from_user else message.chat.id
+        if _pending.pop(uid, None):
+            await message.reply("❌ Dibatalkan. Ketik /menu untuk buka panel lagi.")
+        else:
+            await message.reply("Tidak ada aksi yang sedang berjalan.")
