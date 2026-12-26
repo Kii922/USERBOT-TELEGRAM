@@ -51,12 +51,14 @@ async def send_to_groups(
     text: str,
     reply_message=None,
     progress_callback=None,
+    cluster: int | None = None,
 ) -> SendResult:
     """
-    Kirim pesan teks ke semua grup target yang aktif.
+    Kirim pesan teks ke grup target aktif.
+    Kalau `cluster` diisi, hanya grup di cluster itu yang dikirimi.
     """
     result = SendResult()
-    groups = await get_active_groups()
+    groups = await get_active_groups(cluster)
 
     if not groups:
         return result

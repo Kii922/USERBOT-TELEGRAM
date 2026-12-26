@@ -11,6 +11,9 @@ from database import (
     add_groups_bulk,
     toggle_group,
     set_topic,
+    set_group_cluster,
+    get_clusters_summary,
+    get_groups_by_cluster,
 )
 from auth import authorize
 
@@ -91,6 +94,69 @@ def register_group_handlers(app: Client):
             await message.reply(
                 "Gunakan: /groups list | scan | add | remove | on | off | topic | topics"
             )
+
+    @app.on_message(filters.command("cluster", prefixes="/") & (filters.me | filters.private))
+    @authorize()
+    async def handle_cluster(client: Client, message: Message):
+        """Kelola cluster promosi: /cluster list | show <n> | set <chat_id> <n>"""
+        parts = message.text.split(maxsplit=3)
+        sub = parts[1].lower() if len(parts) > 1 else "list"
+
+        if sub == "list":
+            ringkasan = await get_clusters_summary()
+            if not ringkasan:
+                await message.reply("Belum ada grup target. Tambahkan dulu dengan /groups add atau /groups scan")
+                return
+            text = "**Daftar Cluster Promosi:**\n\n"
+            for cluster, total, aktif in ringkasan:
+                text += f"• Cluster **{cluster}** — {aktif}/{total} grup aktif\n"
+            text += (
+                "\nAtur cluster: `/cluster set <chat_id> <no_cluster>`\n"
+                "Lihat grup: `/cluster show <no_cluster>`\n"
+                "Jadwal per cluster: `/schedule add <no_cluster> <HH:MM> <pesan>`"
+            )
+            await message.reply(text)
+
+        elif sub == "show":
+            if len(parts) < 3 or not parts[2].isdigit():
+                await message.reply("Gunakan: `/cluster show <no_cluster>`")
+                return
+            cluster = int(parts[2])
+            if cluster < 1:
+                await message.reply("Nomor cluster minimal 1.")
+                return
+            rows = await get_groups_by_cluster(cluster)
+            if not rows:
+                await message.reply(f"Cluster **{cluster}** belum ada grupnya.")
+                return
+            text = f"**Cluster {cluster}** ({len(rows)} grup):\n\n"
+            for i, (chat_id, title, is_active, topic_id, topic_name) in enumerate(rows, 1):
+                status = "✅" if is_active else "❌"
+                text += f"{i}. {status} {title or chat_id} (ID: `{chat_id}`)\n"
+                if topic_name:
+                    text += f"   └─ Topic: {topic_name} (ID: `{topic_id}`)\n"
+            await message.reply(text)
+
+        elif sub == "set":
+            if len(parts) < 4:
+                await message.reply("Gunakan: `/cluster set <chat_id> <no_cluster>`")
+                return
+            try:
+                chat_id = int(parts[2])
+                cluster = int(parts[3])
+            except ValueError:
+                await message.reply("chat_id dan no_cluster harus angka.")
+                return
+            if cluster < 1:
+                await message.reply("Nomor cluster minimal 1.")
+                return
+            if await set_group_cluster(chat_id, cluster):
+                await message.reply(f"✅ Grup `{chat_id}` dipindahkan ke **Cluster {cluster}**.")
+            else:
+                await message.reply(f"Grup `{chat_id}` tidak ditemukan di daftar target.")
+
+        else:
+            await message.reply("Gunakan: /cluster list | show <no> | set <chat_id> <no>")
 
     @app.on_message(filters.command("settopic", prefixes="/") & (filters.me | filters.private))
     @authorize()
@@ -210,11 +276,11 @@ async def _list_groups(message: Message):
         return
     
     text = "**Daftar Grup Target:**\n\n"
-    for i, (chat_id, title, is_active, topic_id, topic_name, is_forum) in enumerate(groups, 1):
+    for i, (chat_id, title, is_active, topic_id, topic_name, is_forum, cluster) in enumerate(groups, 1):
         status = "✅" if is_active else "❌"
         display = title or str(chat_id)
         forum_badge = "🧵" if is_forum else ""
-        text += f"{i}. {status} {forum_badge} {display} (ID: `{chat_id}`)\n"
+        text += f"{i}. {status} {forum_badge} {display} (ID: `{chat_id}`) — Cluster **{cluster}**\n"
         if topic_name:
             text += f"   └─ Topic: {topic_name} (ID: `{topic_id}`)\n"
     

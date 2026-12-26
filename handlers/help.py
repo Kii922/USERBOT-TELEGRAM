@@ -28,9 +28,16 @@ Reply media + `/send <caption>` — Forward media + caption baru
 `/groups topic <chat_id> <topic_id>` — Set topic via ID
 `/groups topic <chat_id> 0` — Reset ke General
 
+**Cluster Promosi (pembagian grup):**
+`/cluster list` — Lihat semua cluster + jumlah grup
+`/cluster show <no>` — Lihat grup di cluster tertentu
+`/cluster set <chat_id> <no>` — Pindahkan grup ke cluster (default cluster 1)
+Contoh: Cluster 1 grup A & B (jam 10:00, 13:00), Cluster 2 grup C (jam 05:00)
+
 **Jadwal Otomatis:**
 `/schedule list` — Lihat daftar jadwal pesan (nomor 1,2,3...)
-`/schedule add <HH:MM> <pesan>` — Tambah jadwal baru
+`/schedule add <HH:MM> <pesan>` — Tambah jadwal (Cluster 1)
+`/schedule add <cluster> <HH:MM> <pesan>` — Tambah jadwal untuk cluster tertentu
 `/schedule test <nomor>` — Test trigger jadwal secara manual
 `/schedule on <nomor>` — Aktifkan jadwal
 `/schedule off <nomor>` — Nonaktifkan jadwal

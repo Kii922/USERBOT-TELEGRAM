@@ -14,7 +14,8 @@ async def init_db():
                 topic_name TEXT DEFAULT '',
                 is_forum INTEGER DEFAULT 0,
                 added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                is_active INTEGER DEFAULT 1
+                is_active INTEGER DEFAULT 1,
+                cluster INTEGER DEFAULT 1
             )
         """)
         await db.execute("""
@@ -35,7 +36,8 @@ async def init_db():
                 schedule_time TEXT NOT NULL,
                 is_active INTEGER DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                last_sent TIMESTAMP DEFAULT NULL
+                last_sent TIMESTAMP DEFAULT NULL,
+                cluster INTEGER DEFAULT 1
             )
         """)
         await db.execute("""
@@ -61,9 +63,13 @@ async def _migrate_columns(db):
             ("topic_id", "INTEGER DEFAULT NULL"),
             ("topic_name", "TEXT DEFAULT ''"),
             ("is_forum", "INTEGER DEFAULT 0"),
+            ("cluster", "INTEGER DEFAULT 1"),
         ],
         "send_log": [
             ("topic_id", "INTEGER DEFAULT NULL"),
+        ],
+        "scheduled_messages": [
+            ("cluster", "INTEGER DEFAULT 1"),
         ],
     }
     for table, columns in migrations.items():
@@ -116,13 +122,19 @@ async def remove_all_groups() -> int:
         return cursor.rowcount
 
 
-async def get_active_groups() -> list[tuple[int, str, int | None, str]]:
-    """Ambil semua grup target yang aktif. Return list of (chat_id, title, topic_id, topic_name)."""
+async def get_active_groups(cluster: int | None = None) -> list[tuple[int, str, int | None, str]]:
+    """Ambil grup target yang aktif. Kalau cluster diisi, hanya grup di cluster itu."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cursor = await db.execute(
-            "SELECT chat_id, title, topic_id, topic_name FROM target_groups WHERE is_active = 1"
-        )
+        if cluster is None:
+            cursor = await db.execute(
+                "SELECT chat_id, title, topic_id, topic_name FROM target_groups WHERE is_active = 1"
+            )
+        else:
+            cursor = await db.execute(
+                "SELECT chat_id, title, topic_id, topic_name FROM target_groups WHERE is_active = 1 AND cluster = ?",
+                (int(cluster),),
+            )
         rows = await cursor.fetchall()
         return [(row["chat_id"], row["title"], row["topic_id"], row["topic_name"]) for row in rows]
 
@@ -132,11 +144,14 @@ async def get_all_groups() -> list[tuple[int, str, int, int | None, str, int]]:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
-            "SELECT chat_id, title, is_active, topic_id, topic_name, is_forum FROM target_groups ORDER BY added_at"
+            "SELECT chat_id, title, is_active, topic_id, topic_name, is_forum, cluster FROM target_groups ORDER BY added_at"
         )
         rows = await cursor.fetchall()
         return [
-            (row["chat_id"], row["title"], row["is_active"], row["topic_id"], row["topic_name"], row["is_forum"])
+            (
+                row["chat_id"], row["title"], row["is_active"], row["topic_id"],
+                row["topic_name"], row["is_forum"], row["cluster"],
+            )
             for row in rows
         ]
 
@@ -150,6 +165,41 @@ async def toggle_group(chat_id: int, is_active: int) -> bool:
         )
         await db.commit()
         return cursor.rowcount > 0
+
+
+async def set_group_cluster(chat_id: int, cluster: int) -> bool:
+    """Pindahkan grup ke cluster tertentu. Return True jika berhasil."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cursor = await db.execute(
+            "UPDATE target_groups SET cluster = ? WHERE chat_id = ?",
+            (int(cluster), chat_id),
+        )
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def get_clusters_summary() -> list[tuple[int, int, int]]:
+    """Ringkasan per cluster. Return list of (cluster, total_grup, grup_aktif)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cursor = await db.execute(
+            "SELECT cluster, COUNT(*), SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) "
+            "FROM target_groups GROUP BY cluster ORDER BY cluster"
+        )
+        rows = await cursor.fetchall()
+        return [(int(r[0] or 1), int(r[1]), int(r[2] or 0)) for r in rows]
+
+
+async def get_groups_by_cluster(cluster: int) -> list[tuple[int, str, int, int | None, str]]:
+    """Daftar grup dalam satu cluster. Return (chat_id, title, is_active, topic_id, topic_name)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            "SELECT chat_id, title, is_active, topic_id, topic_name FROM target_groups "
+            "WHERE cluster = ? ORDER BY added_at",
+            (int(cluster),),
+        )
+        rows = await cursor.fetchall()
+        return [(r["chat_id"], r["title"], r["is_active"], r["topic_id"], r["topic_name"]) for r in rows]
 
 
 async def set_topic(chat_id: int, topic_id: int | None, topic_name: str = "") -> bool:
@@ -196,12 +246,12 @@ async def add_groups_bulk(groups: list[tuple[int, str, bool]]) -> int:
 
 # ==================== Scheduled Messages ====================
 
-async def add_schedule(message_text: str, schedule_time: str) -> int:
-    """Tambah jadwal pesan. Return schedule ID."""
+async def add_schedule(message_text: str, schedule_time: str, cluster: int = 1) -> int:
+    """Tambah jadwal pesan untuk cluster tertentu. Return schedule ID."""
     async with aiosqlite.connect(DB_PATH) as db:
         cursor = await db.execute(
-            "INSERT INTO scheduled_messages (message_text, schedule_time) VALUES (?, ?)",
-            (message_text, schedule_time),
+            "INSERT INTO scheduled_messages (message_text, schedule_time, cluster) VALUES (?, ?, ?)",
+            (message_text, schedule_time, int(cluster)),
         )
         await db.commit()
         return cursor.lastrowid
@@ -212,10 +262,13 @@ async def get_all_schedules() -> list[tuple[int, str, str, int]]:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
-            "SELECT id, message_text, schedule_time, is_active FROM scheduled_messages ORDER BY schedule_time"
+            "SELECT id, message_text, schedule_time, is_active, cluster FROM scheduled_messages ORDER BY schedule_time"
         )
         rows = await cursor.fetchall()
-        return [(row["id"], row["message_text"], row["schedule_time"], row["is_active"]) for row in rows]
+        return [
+            (row["id"], row["message_text"], row["schedule_time"], row["is_active"], row["cluster"] or 1)
+            for row in rows
+        ]
 
 
 async def get_active_schedules() -> list[tuple[int, str, str]]:
@@ -223,10 +276,10 @@ async def get_active_schedules() -> list[tuple[int, str, str]]:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
-            "SELECT id, message_text, schedule_time FROM scheduled_messages WHERE is_active = 1"
+            "SELECT id, message_text, schedule_time, cluster FROM scheduled_messages WHERE is_active = 1"
         )
         rows = await cursor.fetchall()
-        return [(row["id"], row["message_text"], row["schedule_time"]) for row in rows]
+        return [(row["id"], row["message_text"], row["schedule_time"], row["cluster"] or 1) for row in rows]
 
 
 async def remove_schedule(schedule_id: int) -> bool:

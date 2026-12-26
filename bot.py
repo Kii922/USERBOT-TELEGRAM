@@ -68,7 +68,7 @@ async def schedule_checker(client: Client, owner_id: int):
 
             schedules = await get_active_schedules()
 
-            for schedule_id, message_text, schedule_time in schedules:
+            for schedule_id, message_text, schedule_time, cluster in schedules:
                 if not _is_due(current_time, schedule_time):
                     continue
 
@@ -79,13 +79,16 @@ async def schedule_checker(client: Client, owner_id: int):
                 # Tandai dulu supaya tidak dobel kalau loop/network lambat
                 last_executed[execution_key] = True
                 try:
-                    logger.info(f"⏰ Menjalankan jadwal {schedule_id} ({schedule_time}): {message_text[:50]}")
-                    result = await send_to_groups(client, message_text)
+                    logger.info(
+                        f"⏰ Menjalankan jadwal {schedule_id} (cluster {cluster}, jam {schedule_time}): "
+                        f"{message_text[:50]}"
+                    )
+                    result = await send_to_groups(client, message_text, cluster=cluster)
                     await update_schedule_sent(schedule_id)
 
                     notif_text = (
                         f"⏰ **Jadwal terkirim**\n"
-                        f"ID: `{schedule_id}` | Jam: **{schedule_time}**\n"
+                        f"ID: `{schedule_id}` | Cluster: **{cluster}** | Jam: **{schedule_time}**\n"
                         f"Terkirim: **{len(result.success)}/{result.total}**\n"
                         f"Pesan: `{message_text[:120]}`"
                     )
