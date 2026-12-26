@@ -31,6 +31,11 @@ logger = logging.getLogger(__name__)
 # State input teks dari tombol: user_id -> {'action': str, 'msg': Message}
 _pending: dict[int, dict] = {}
 _topic_names: dict[tuple[int, int], str] = {}
+PROMO_CLIENT = None  # client userbot (akun asli) untuk kirim/scan/ambil topic
+
+
+def _promo(client):
+    return PROMO_CLIENT or client
 
 
 def _kb(rows):
@@ -66,7 +71,10 @@ def _menu_kb():
     ])
 
 
-def register_ui_handlers(app: Client):
+def register_ui_handlers(app: Client, promo_client=None):
+    global PROMO_CLIENT
+    if promo_client is not None:
+        PROMO_CLIENT = promo_client
     # ---------------- /menu ----------------
     @app.on_message(filters.command("menu", prefixes="/") & (filters.me | filters.private))
     async def cmd_menu(client: Client, message: Message):
@@ -89,7 +97,7 @@ def register_ui_handlers(app: Client):
         try:
             if action == "send":
                 target_msg = await message.reply("Mengirim ke grup target...")
-                result = await send_to_groups(client, text)
+                result = await send_to_groups(_promo(client), text)
                 summary = result.summary()
                 if len(summary) > 3900:
                     summary = summary[:3900] + "\n... (dipotong)"
@@ -103,7 +111,7 @@ def register_ui_handlers(app: Client):
                 cluster = int(parts[2]) if len(parts) > 2 else 1
                 title = ""
                 try:
-                    chat = await client.get_chat(chat_id)
+                    chat = await _promo(client).get_chat(chat_id)
                     title = chat.title or ""
                 except Exception:
                     pass
@@ -290,7 +298,7 @@ def register_ui_handlers(app: Client):
             await cq.message.edit_text("🔎 Scanning grup...")
             from pyrogram.enums import ChatType
             added, updated = 0, 0
-            async for dialog in client.get_dialogs():
+            async for dialog in _promo(client).get_dialogs():
                 if dialog.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
                     try:
                         is_forum = getattr(dialog.chat, "is_forum", False) or False
@@ -340,7 +348,7 @@ def register_ui_handlers(app: Client):
             from handlers.groups import fetch_forum_topics
             cid = int(data.split(":")[2])
             await cq.message.edit_text("⏳ Mengambil daftar topic...")
-            topics = await fetch_forum_topics(client, cid)
+            topics = await fetch_forum_topics(_promo(client), cid)
             if not topics:
                 return await cq.message.edit_text(
                     f"Grup `{cid}` bukan forum / tidak ada topic yang bisa dibaca.\n"
@@ -368,7 +376,7 @@ def register_ui_handlers(app: Client):
                 tname = _topic_names.get((cid, tid))
                 if not tname:
                     from handlers.groups import topic_title
-                    tname = await topic_title(client, cid, tid)
+                    tname = await topic_title(_promo(client), cid, tid)
                 ok = await set_topic(cid, tid, tname)
             msg = (f"✅ Topic target disimpan!\n\nGrup: `{cid}`\nTopic: **{tname}**"
                    if ok else f"❌ Grup `{cid}` belum ada di daftar target.")
@@ -490,7 +498,7 @@ def register_ui_handlers(app: Client):
                 return await cq.answer("Jadwal tidak ditemukan", show_alert=True)
             _, mtext, stime, is_active, cluster = target
             await cq.message.edit_text(f"🧪 Testing jadwal **{stime}** (Cluster {cluster})...")
-            result = await send_to_groups(client, mtext, cluster=cluster)
+            result = await send_to_groups(_promo(client), mtext, cluster=cluster)
             return await cq.message.edit_text(
                 f"✅ Test selesai!\n\nJam: **{stime}** | Cluster **{cluster}**\n"
                 f"Terkirim: **{len(result.success)}/{result.total}**",

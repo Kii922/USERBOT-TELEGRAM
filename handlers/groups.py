@@ -39,28 +39,43 @@ async def get_topic_id(client: Client, message: Message):
 
 
 async def fetch_forum_topics(client: Client, chat_id: int):
-    """Daftar topic forum via raw API (Pyrogram 2.0.106 tidak punya get_forum_topics).
+    """Ambil daftar topic forum (dukung Pyrogram lama & pyrofork).
 
     Return list objek dengan atribut .id dan .title, atau [] kalau gagal / bukan forum.
     """
+    # 1) API high-level (pyrofork / pyrogram baru)
+    try:
+        fn = getattr(client, "get_forum_topics", None)
+        if fn is not None:
+            out = []
+            res = fn(chat_id, limit=200)
+            if hasattr(res, "__aiter__"):
+                async for t in res:
+                    out.append(t)
+            else:
+                out = list(await res or [])
+            if out:
+                return out
+    except Exception as e:
+        logger.warning(f"Gagal ambil forum topics {chat_id} (high-level): {e}")
+
+    # 2) fallback raw API (layer lama: channels.GetForumTopics / baru: messages.GetForumTopics)
     try:
         peer = await client.resolve_peer(chat_id)
-        channel = getattr(peer, "channel", None)
-        if channel is None:
+        msg_fn = getattr(raw.functions.messages, "GetForumTopics", None)
+        ch_fn = getattr(raw.functions.channels, "GetForumTopics", None)
+        if msg_fn is not None:
+            res = await client.invoke(msg_fn(peer=peer, offset_date=0, offset_id=0, offset_topic=0, limit=100, q=None))
+        elif ch_fn is not None:
+            channel = getattr(peer, "channel", None)
+            if channel is None:
+                return []
+            res = await client.invoke(ch_fn(channel=channel, offset_date=0, offset_id=0, offset_topic=0, limit=100, q=None))
+        else:
             return []
-        res = await client.invoke(
-            raw.functions.channels.GetForumTopics(
-                channel=channel,
-                offset_date=0,
-                offset_id=0,
-                offset_topic=0,
-                limit=100,
-                q=None,
-            )
-        )
         return [t for t in (getattr(res, "topics", None) or []) if getattr(t, "title", None) is not None]
     except Exception as e:
-        logger.warning(f"Gagal ambil forum topics {chat_id}: {e}")
+        logger.warning(f"Gagal ambil forum topics {chat_id} (raw): {e}")
         return []
 
 

@@ -4,7 +4,7 @@ import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from pyrogram import Client
-from config import API_ID, API_HASH, SESSION_NAME
+from config import API_ID, API_HASH, SESSION_NAME, BOT_TOKEN
 from database import init_db, get_active_schedules, update_schedule_sent
 from handlers import register_all_handlers
 from auth import set_owner_id
@@ -139,8 +139,25 @@ async def main():
     # Set owner ID untuk authorization
     set_owner_id(owner_id)
 
-    # Register semua command handlers
+    # Register semua command handlers (command teks lewat akun userbot)
     register_all_handlers(app, owner_id)
+
+    # Panel tombol interaktif butuh akun BOT (Telegram tidak menampilkan
+    # inline keyboard dari akun user biasa) -> jalankan bot client kalau ada token.
+    if BOT_TOKEN:
+        from handlers.ui import register_ui_handlers
+        bot_app = Client(
+            name="data/promo_bot",
+            api_id=API_ID,
+            api_hash=API_HASH,
+            bot_token=BOT_TOKEN,
+        )
+        await bot_app.start()
+        register_ui_handlers(bot_app, promo_client=app)
+        logger.info("🤖 Panel tombol aktif — buka chat bot dan kirim /menu")
+    else:
+        logger.warning("BOT_TOKEN belum diisi: panel tombol interaktif (/menu) tidak akan tampil. "
+                       "Buat bot di @BotFather lalu isi BOT_TOKEN di .env")
 
     # Jalankan bot
     logger.info("Memulai Promo Bot...")

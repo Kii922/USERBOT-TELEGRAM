@@ -30,3 +30,8 @@ DB_PATH = os.getenv("DB_PATH", os.path.join(DATA_DIR, "promo_bot.db"))
 
 # Session name (disimpan di data dir supaya persistent)
 SESSION_NAME = os.path.join(DATA_DIR, "promo_userbot")
+
+# Token bot (opsional, dari @BotFather) untuk panel tombol interaktif.
+# Telegram hanya menampilkan inline keyboard pada pesan yang dikirim akun BOT,
+# bukan akun user biasa — jadi tombol butuh bot token.
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
