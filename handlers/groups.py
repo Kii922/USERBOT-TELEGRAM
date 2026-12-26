@@ -20,15 +20,21 @@ from auth import authorize
 logger = logging.getLogger(__name__)
 
 
-def get_topic_id(message: Message):
+async def get_topic_id(client: Client, message: Message):
     """Ambil topic id forum dari sebuah pesan (best-effort untuk Pyrogram 2.0.106)."""
     tid = getattr(message, "message_thread_id", None) or getattr(message, "reply_to_top_message_id", None)
     if tid:
         return tid
-    # Di grup forum, pesan di dalam topic punya reply_to_msg_id = id topic (tanpa reply_to_top_id)
     chat = getattr(message, "chat", None)
-    if chat is not None and getattr(chat, "is_forum", False):
-        return getattr(message, "reply_to_message_id", None)
+    if chat is None or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return None
+    # Pyrogram 2.0.106 tidak expose flag forum, jadi cek dari daftar topic server:
+    # pesan di dalam topic punya reply_to_message_id == id topic (root message).
+    cand = getattr(message, "reply_to_message_id", None)
+    if cand:
+        topics = await fetch_forum_topics(client, chat.id)
+        if any(t.id == cand for t in topics):
+            return cand
     return None
 
 
@@ -158,6 +164,37 @@ def register_group_handlers(app: Client):
         else:
             await message.reply("Gunakan: /cluster list | show <no> | set <chat_id> <no>")
 
+    @app.on_message(filters.command(["addtopic", "addtopik"], prefixes="/") & (filters.me | filters.private))
+    @authorize()
+    async def handle_addtopic(client: Client, message: Message):
+        """Kirim /addtopic DI DALAM topic forum -> grup + topic langsung tersimpan tanpa ketik ID."""
+        if message.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await message.reply(
+                "Kirim /addtopic di dalam topic forum yang mau dijadikan target.\n"
+                "Atau pakai panel: /menu ➜ 🗂 Kelola Grup ➜ 🧵 Set Topic"
+            )
+            return
+
+        chat_id = message.chat.id
+        title = message.chat.title or ""
+        topics = await fetch_forum_topics(client, chat_id)
+        await add_group(chat_id, title, bool(topics))
+
+        topic_id = await get_topic_id(client, message)
+        if not topic_id:
+            await message.reply(
+                "Grup tersimpan, tapi topic belum terdeteksi.\n"
+                "Cara termudah: /menu ➜ 🗂 Kelola Grup ➜ 🧵 Set Topic (pilih dari daftar).\n"
+                "Atau balas (reply) pesan di dalam topic dengan /addtopic."
+            )
+            return
+
+        tname = await topic_title(client, chat_id, topic_id)
+        await set_topic(chat_id, topic_id, tname)
+        await message.reply(
+            f"✅ Topic tersimpan!\nGrup: **{title or chat_id}**\nTopic: **{tname}** (ID: `{topic_id}`)"
+        )
+
     @app.on_message(filters.command("settopic", prefixes="/") & (filters.me | filters.private))
     @authorize()
     async def handle_settopic(client: Client, message: Message):
@@ -165,7 +202,7 @@ def register_group_handlers(app: Client):
             await message.reply("Perintah ini hanya bisa digunakan di dalam grup.")
             return
 
-        topic_id = get_topic_id(message)
+        topic_id = await get_topic_id(client, message)
 
         if not topic_id:
             await message.reply(
@@ -241,7 +278,7 @@ async def _add_group(client: Client, message: Message, parts: list[str]):
             is_forum
         )
 
-        topic_id = get_topic_id(message)
+        topic_id = await get_topic_id(client, message)
         topic_name = ""
 
         if topic_id:

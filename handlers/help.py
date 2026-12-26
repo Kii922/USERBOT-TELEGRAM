@@ -27,7 +27,9 @@ Reply media + `/send <caption>` — Forward media + caption baru
 `/groups off <chat_id>` — Nonaktifkan grup
 
 **Topics (Grup Forum):**
+`/addtopic` — Kirim DI DALAM topic forum → grup + topic langsung tersimpan (tanpa ketik ID)
 `/settopic` — Set topic target (kirim di dalam topic)
+Atau lewat panel: `/menu` ➜ 🗂 Kelola Grup ➜ 🧵 Set Topic (pilih grup → tap topic)
 `/groups topics <chat_id>` — Lihat daftar topic di grup
 `/groups topic <chat_id> <topic_id>` — Set topic via ID
 `/groups topic <chat_id> 0` — Reset ke General

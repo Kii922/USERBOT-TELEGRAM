@@ -9,6 +9,7 @@ from database import (
     get_clusters_summary,
     get_groups_by_cluster,
     set_group_cluster,
+    set_topic,
     add_group,
     remove_group,
     toggle_group,
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 # State input teks dari tombol: user_id -> {'action': str, 'msg': Message}
 _pending: dict[int, dict] = {}
+_topic_names: dict[tuple[int, int], str] = {}
 
 
 def _kb(rows):
@@ -238,7 +240,7 @@ def register_ui_handlers(app: Client):
                 f"**🗂 Kelola Grup**\n\nTotal: {len(groups)} grup | Aktif: {aktif}",
                 reply_markup=_kb([
                     [("📋 Daftar Grup", "ui:groups_list"), ("🔎 Scan Grup", "ui:groups_scan")],
-                    [("➕ Tambah Grup", "ui:groups_add")],
+                    [("➕ Tambah Grup", "ui:groups_add"), ("🧵 Set Topic", "ui:topic_groups")],
                     [("🔙 Menu Utama", "ui:menu")],
                 ]),
             )
@@ -314,6 +316,66 @@ def register_ui_handlers(app: Client):
                 "`chat_id topic_id cluster`\n\n"
                 "Contoh: `-1001234567890` atau `-1001234567890 25 2`",
                 reply_markup=_kb([[("🔙 Kelola Grup", "ui:groups")]]),
+            )
+
+        # ---------- Set Topic (pilih grup -> pilih topic, tanpa ketik ID) ----------
+        if data == "ui:topic_groups":
+            from handlers.groups import fetch_forum_topics
+            groups = await get_all_groups()
+            if not groups:
+                return await cq.message.edit_text(
+                    "Belum ada grup target. Tambahkan grup dulu (Scan/Tambah Grup).",
+                    reply_markup=_kb([[("🔙 Kelola Grup", "ui:groups")]]),
+                )
+            # tampilkan maksimal 20 grup
+            rows = [[(f"🧵 {title or cid} — {cluster}", f"ui:topic_pick:{cid}")
+                     for cid, title, _a, _t, _tn, _f, cluster in [groups[i]]] for i in range(min(len(groups), 20))]
+            rows.append([("🔙 Kelola Grup", "ui:groups")])
+            return await cq.message.edit_text(
+                "**🧵 Set Topic**\n\nPilih grup dulu, lalu pilih topic dari daftar (tinggal tap, nggak perlu ketik ID).",
+                reply_markup=_kb(rows),
+            )
+
+        if data.startswith("ui:topic_pick:"):
+            from handlers.groups import fetch_forum_topics
+            cid = int(data.split(":")[2])
+            await cq.message.edit_text("⏳ Mengambil daftar topic...")
+            topics = await fetch_forum_topics(client, cid)
+            if not topics:
+                return await cq.message.edit_text(
+                    f"Grup `{cid}` bukan forum / tidak ada topic yang bisa dibaca.\n"
+                    "Pastikan akun userbot sudah join & jadi member grup.",
+                    reply_markup=_kb([[("🔙 Set Topic", "ui:topic_groups")]]),
+                )
+            rows = []
+            for t in topics[:30]:
+                _topic_names[(cid, t.id)] = t.title or f"Topic #{t.id}"
+                rows.append([(f"📌 {t.title or t.id}", f"ui:topic_set:{cid}:{t.id}")])
+            rows.append([(("📍 General"), f"ui:topic_set:{cid}:0")])
+            rows.append([("🔙 Set Topic", "ui:topic_groups")])
+            return await cq.message.edit_text(
+                f"**🧵 Pilih Topic**\nGrup ID: `{cid}`\n\nTap salah satu topic untuk dijadikan target kirim.",
+                reply_markup=_kb(rows),
+            )
+
+        if data.startswith("ui:topic_set:"):
+            _, _, cid_s, tid_s = data.split(":")
+            cid, tid = int(cid_s), int(tid_s)
+            if tid == 0:
+                ok = await set_topic(cid, None, "")
+                tname = "General"
+            else:
+                tname = _topic_names.get((cid, tid))
+                if not tname:
+                    from handlers.groups import topic_title
+                    tname = await topic_title(client, cid, tid)
+                ok = await set_topic(cid, tid, tname)
+            msg = (f"✅ Topic target disimpan!\n\nGrup: `{cid}`\nTopic: **{tname}**"
+                   if ok else f"❌ Grup `{cid}` belum ada di daftar target.")
+            return await cq.message.edit_text(
+                msg,
+                reply_markup=_kb([[("🧵 Pilih Topic Lain", f"ui:topic_pick:{cid}")],
+                                  [("🔙 Kelola Grup", "ui:groups")], [("🔙 Menu Utama", "ui:menu")]]),
             )
 
         # ---------- Cluster ----------
