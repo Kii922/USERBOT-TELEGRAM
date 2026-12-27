@@ -2,6 +2,7 @@ import asyncio
 import random
 import logging
 from pyrogram import Client
+from pyrogram.enums import ParseMode
 from pyrogram.errors import (
     FloodWait,
     ChatWriteForbidden,
@@ -77,12 +78,14 @@ async def send_to_groups(
                     chat_id,
                     caption=text if text else None,
                     reply_to_message_id=topic_id if topic_id else None,
+                    parse_mode=ParseMode.HTML,
                 )
             else:
                 await client.send_message(
                     chat_id,
                     text,
                     reply_to_message_id=topic_id if topic_id else None,
+                    parse_mode=ParseMode.HTML,
                 )
 
             status = "success"
