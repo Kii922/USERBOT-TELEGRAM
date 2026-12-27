@@ -23,6 +23,8 @@ from database import (
     get_all_users,
     is_user_registered,
     get_user_role,
+    toggle_user,
+    get_recent_logs,
 )
 from sender import send_to_groups
 
@@ -31,6 +33,7 @@ logger = logging.getLogger(__name__)
 # State input teks dari tombol: user_id -> {'action': str, 'msg': Message}
 _pending: dict[int, dict] = {}
 _topic_names: dict[tuple[int, int], str] = {}
+_draft_send: dict[int, str] = {}
 PROMO_CLIENT = None  # client userbot (akun asli) untuk kirim/scan/ambil topic
 
 
@@ -67,7 +70,7 @@ def _menu_kb():
         [("📤 Kirim Pesan", "ui:send"), ("🗂 Kelola Grup", "ui:groups")],
         [("🧩 Cluster", "ui:clusters"), ("⏰ Jadwal", "ui:schedules")],
         [("👥 User", "ui:users"), ("📊 Status", "ui:status")],
-        [("❓ Bantuan", "ui:help")],
+        [("📜 Log Kirim", "ui:logs"), ("❓ Bantuan", "ui:help")],
     ])
 
 
@@ -102,13 +105,13 @@ def register_ui_handlers(app: Client, promo_client=None):
         action, src = st["action"], st["msg"]
         try:
             if action == "send":
-                target_msg = await message.reply("Mengirim ke grup target...")
-                result = await send_to_groups(_promo(client), text)
-                summary = result.summary()
-                if len(summary) > 3900:
-                    summary = summary[:3900] + "\n... (dipotong)"
-                await target_msg.edit_text(summary)
-                await src.edit_text("✅ Pesan selesai dikirim.", reply_markup=_kb([[("🔙 Menu Utama", "ui:menu")]]))
+                _draft_send[uid] = text
+                preview = text if len(text) <= 3500 else text[:3500] + "\n...(dipotong)"
+                await src.edit_text(
+                    "**👁 Preview Pesan**\n\n" + preview + "\n\n— Kirim ke semua grup target?",
+                    reply_markup=_kb([[("✅ Kirim Sekarang", "ui:send_go"), ("✏️ Ubah", "ui:send")],
+                                      [("🔙 Menu Utama", "ui:menu")]]),
+                )
 
             elif action == "group_add":
                 parts = text.split()
@@ -273,14 +276,15 @@ def register_ui_handlers(app: Client, promo_client=None):
                     if topic_name:
                         txt += f"   └─ {topic_name}\n"
                 txt = txt[:4000]
-            rows = [[("🔙 Kelola Grup", "ui:groups")]]
-            # tombol toggle untuk 6 grup pertama
+            rows = [[("🗑 Hapus Semua Grup", "ui:gremoveall")], [("🔙 Kelola Grup", "ui:groups")]]
+            # tombol toggle + hapus untuk 6 grup pertama
             for g in groups[:6]:
                 cid, title, is_active = g[0], g[1], g[2]
-                rows.append([(
-                    f"{'⏸ Nonaktifkan' if is_active else '▶️ Aktifkan'} {title or cid}",
-                    f"ui:gtoggle:{cid}:{0 if is_active else 1}",
-                )])
+                rows.append([
+                    (f"{'⏸ Nonaktif' if is_active else '▶️ Aktif'} {title or cid}",
+                     f"ui:gtoggle:{cid}:{0 if is_active else 1}"),
+                    (f"🗑 Hapus", f"ui:gdel:{cid}"),
+                ])
             return await cq.message.edit_text(txt, reply_markup=_kb(rows))
 
         if data.startswith("ui:gtoggle:"):
@@ -291,13 +295,14 @@ def register_ui_handlers(app: Client, promo_client=None):
             txt = "**Daftar Grup Target:**\n\n"
             for i, (c, title, is_active, topic_id, topic_name, is_forum, cluster) in enumerate(groups, 1):
                 txt += f"{i}. {'✅' if is_active else '❌'} {title or c} (ID: `{c}`) — Cluster **{cluster}**\n"
-            rows = [[("🔙 Kelola Grup", "ui:groups")]]
+            rows = [[("🗑 Hapus Semua Grup", "ui:gremoveall")], [("🔙 Kelola Grup", "ui:groups")]]
             for g in groups[:6]:
                 c, title, is_active = g[0], g[1], g[2]
-                rows.append([(
-                    f"{'⏸ Nonaktifkan' if is_active else '▶️ Aktifkan'} {title or c}",
-                    f"ui:gtoggle:{c}:{0 if is_active else 1}",
-                )])
+                rows.append([
+                    (f"{'⏸ Nonaktif' if is_active else '▶️ Aktif'} {title or c}",
+                     f"ui:gtoggle:{c}:{0 if is_active else 1}"),
+                    ("🗑 Hapus", f"ui:gdel:{c}"),
+                ])
             return await cq.message.edit_text(txt[:4000], reply_markup=_kb(rows))
 
         if data == "ui:groups_scan":
@@ -391,6 +396,80 @@ def register_ui_handlers(app: Client, promo_client=None):
                 reply_markup=_kb([[("🧵 Pilih Topic Lain", f"ui:topic_pick:{cid}")],
                                   [("🔙 Kelola Grup", "ui:groups")], [("🔙 Menu Utama", "ui:menu")]]),
             )
+
+        # ---------- Log kirim ----------
+        if data == "ui:logs":
+            logs = await get_recent_logs(10)
+            if not logs:
+                txt = "Belum ada log pengiriman."
+            else:
+                txt = "**📜 10 Log Kirim Terakhir:**\n\n"
+                for cid, status, err, sent_at in logs:
+                    icon = "✅" if status == "success" else "❌"
+                    line = f"{icon} `{cid}` — {status} ({sent_at})\n"
+                    if err and status != "success":
+                        line += f"   └─ {err[:80]}\n"
+                    txt += line
+            return await cq.message.edit_text(
+                txt[:4000],
+                reply_markup=_kb([[("🔄 Refresh", "ui:logs")], [("🔙 Menu Utama", "ui:menu")]]),
+            )
+
+        # ---------- Kirim dari preview ----------
+        if data == "ui:send_go":
+            draft = _draft_send.pop(uid, None)
+            if not draft:
+                return await cq.answer("Draft kosong, kirim ulang teksnya", show_alert=True)
+            await cq.message.edit_text("📤 Mengirim ke semua grup target...")
+            result = await send_to_groups(_promo(client), draft)
+            summary = result.summary()
+            if len(summary) > 3900:
+                summary = summary[:3900] + "\n... (dipotong)"
+            return await cq.message.edit_text(
+                summary, reply_markup=_kb([[("🔙 Menu Utama", "ui:menu")]])
+            )
+
+        if data.startswith("ui:gdel:"):
+            cid = int(data.split(":")[2])
+            await remove_group(cid)
+            groups = await get_all_groups()
+            rows = [[("🔙 Kelola Grup", "ui:groups")]]
+            txt = "**Daftar Grup Target:**\n\n"
+            for i, g in enumerate(groups, 1):
+                txt += f"{i}. {'✅' if g[2] else '❌'} {g[1] or g[0]} (ID: `{g[0]}`) — Cluster **{g[6]}**\n"
+            await cq.answer(f"Grup {cid} dihapus")
+            return await cq.message.edit_text(
+                txt[:4000] if groups else "Belum ada grup target.",
+                reply_markup=_kb(rows),
+            )
+
+        if data == "ui:gremoveall":
+            return await cq.message.edit_text(
+                "⚠️ Hapus SEMUA grup target?",
+                reply_markup=_kb([[("✅ Ya, Hapus Semua", "ui:gremoveall_yes")],
+                                  [("🔙 Kelola Grup", "ui:groups")]]),
+            )
+
+        if data == "ui:gremoveall_yes":
+            from database import remove_all_groups
+            n = await remove_all_groups()
+            await cq.answer(f"{n} grup dihapus")
+            return await cq.message.edit_text(
+                f"✅ Semua grup dihapus ({n} grup).",
+                reply_markup=_kb([[("🔙 Kelola Grup", "ui:groups")], [("🔙 Menu Utama", "ui:menu")]]),
+            )
+
+        if data.startswith("ui:utoggle:"):
+            _, _, uid_s, val = data.split(":")
+            await toggle_user(int(uid_s), int(val))
+            await cq.answer("Status user diupdate")
+            users = await get_all_users()
+            txt = "👥 **Daftar User:**\n\n" if users else "Belum ada user terdaftar."
+            rows = [[("🔙 User", "ui:users")]]
+            for u in users[:8]:
+                txt += f"• `{u[0]}` (@{u[1] or '-'}) | {u[2]} | {'✅' if u[3] else '❌'}\n"
+                rows.insert(0, [(f"{'⏸ Nonaktifkan' if u[3] else '▶️ Aktifkan'} {u[0]}", f"ui:utoggle:{u[0]}:{0 if u[3] else 1}")])
+            return await cq.message.edit_text(txt[:4000], reply_markup=_kb(rows))
 
         # ---------- Cluster ----------
         if data == "ui:clusters":
@@ -517,6 +596,7 @@ def register_ui_handlers(app: Client, promo_client=None):
             rows = [
                 [("📋 Daftar User", "ui:users_list"), ("➕ Tambah User", "ui:users_add")],
                 [("🗑 Hapus User", "ui:users_del"), ("🎭 Ubah Role", "ui:users_role")],
+                [("⏯ Aktif/Nonaktif User", "ui:users_toggle")],
                 [("🔙 Menu Utama", "ui:menu")],
             ]
             return await cq.message.edit_text(
@@ -531,6 +611,19 @@ def register_ui_handlers(app: Client, promo_client=None):
                 txt += f"• `{uid_}` (@{username or '-'}) | {role} | {'✅' if is_active else '❌'}\n"
             return await cq.message.edit_text(
                 txt[:4000], reply_markup=_kb([[("🔙 User", "ui:users")]])
+            )
+
+        if data == "ui:users_toggle":
+            users = await get_all_users()
+            if not users:
+                return await cq.message.edit_text("Belum ada user.", reply_markup=_kb([[("🔙 User", "ui:users")]]))
+            rows = []
+            for u in users[:8]:
+                rows.append([(f"{'⏸ Nonaktifkan' if u[3] else '▶️ Aktifkan'} {u[0]} (@{u[1] or '-'})",
+                              f"ui:utoggle:{u[0]}:{0 if u[3] else 1}")])
+            rows.append([("🔙 User", "ui:users")])
+            return await cq.message.edit_text(
+                "**⏯ Aktif / Nonaktif User**\nTap untuk ubah:", reply_markup=_kb(rows)
             )
 
         if data == "ui:users_add":

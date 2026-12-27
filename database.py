@@ -394,3 +394,15 @@ async def set_user_role(user_id: int, role: str) -> bool:
         )
         await db.commit()
         return cursor.rowcount > 0
+
+
+async def get_recent_logs(limit: int = 10) -> list[tuple[int, str, str, str]]:
+    """Log pengiriman terakhir. Return (chat_id, status, error_message, sent_at)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            "SELECT chat_id, status, error_message, sent_at FROM send_log ORDER BY id DESC LIMIT ?",
+            (int(limit),),
+        )
+        rows = await cursor.fetchall()
+        return [(r["chat_id"], r["status"], r["error_message"] or "", r["sent_at"]) for r in rows]
