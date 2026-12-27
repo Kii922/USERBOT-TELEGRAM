@@ -82,6 +82,12 @@ def register_ui_handlers(app: Client, promo_client=None):
             return await message.reply("❌ Anda belum terdaftar.")
         await message.reply(_menu_text(), reply_markup=_menu_kb())
 
+    @app.on_message(filters.command("start", prefixes="/") & filters.private)
+    async def cmd_start_ui(client: Client, message: Message):
+        if not await _allowed(message.from_user.id if message.from_user else message.chat.id):
+            return await message.reply("❌ Anda belum terdaftar. Minta owner menambahkan ID kamu.")
+        await message.reply(_menu_text(), reply_markup=_menu_kb())
+
     # ---------------- terima input teks dari tombol ----------------
     @app.on_message((filters.me | filters.private) & filters.text)
     async def ui_text_input(client: Client, message: Message):
