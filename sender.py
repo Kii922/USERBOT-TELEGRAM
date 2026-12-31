@@ -86,14 +86,14 @@ async def send_to_groups(
                     chat_id,
                     caption=text if text else None,
                     reply_to_message_id=topic_id if topic_id else None,
-                    parse_mode=_parse_mode_for(text) or ParseMode.HTML,
+                    parse_mode=_parse_mode_for(text),
                 )
             else:
                 await client.send_message(
                     chat_id,
                     text,
                     reply_to_message_id=topic_id if topic_id else None,
-                    parse_mode=_parse_mode_for(text) or ParseMode.HTML,
+                    parse_mode=_parse_mode_for(text),
                 )
 
             status = "success"
