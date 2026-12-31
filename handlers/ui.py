@@ -91,6 +91,13 @@ def register_ui_handlers(app: Client, promo_client=None):
             return await message.reply("❌ Anda belum terdaftar. Minta owner menambahkan ID kamu.")
         await message.reply(_menu_text(), reply_markup=_menu_kb())
 
+    @app.on_message(filters.command("help", prefixes="/") & filters.private)
+    async def cmd_help_ui(client: Client, message: Message):
+        if not await _allowed(message.from_user.id if message.from_user else message.chat.id):
+            return await message.reply("❌ Anda belum terdaftar.")
+        from handlers.help import HELP_TEXT
+        await message.reply(HELP_TEXT[:4000], reply_markup=_kb([[("🔙 Menu Utama", "ui:menu")]]))
+
     # ---------------- terima input teks dari tombol ----------------
     @app.on_message((filters.me | filters.private) & filters.text)
     async def ui_text_input(client: Client, message: Message):

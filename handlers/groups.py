@@ -49,7 +49,9 @@ async def fetch_forum_topics(client: Client, chat_id: int):
         if fn is not None:
             out = []
             res = fn(chat_id, limit=200)
-            if hasattr(res, "__aiter__"):
+            if res is None:
+                out = []
+            elif hasattr(res, "__aiter__"):
                 async for t in res:
                     out.append(t)
             else:

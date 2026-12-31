@@ -232,3 +232,36 @@ Sistem permission telah selesai dibangun! Sekarang bot bisa digunakan oleh banya
   - Semua command langsung ditolak
   - Dipakai untuk spammer / abuse user
 
+
+
+---
+
+## 🆕 Update Terbaru
+
+### Panel Tombol Interaktif (bot)
+Telegram hanya menampilkan inline keyboard pada pesan dari **akun bot**, jadi panel tombol dijalankan lewat bot (isi `BOT_TOKEN` di `.env`).
+Pengiriman promo tetap lewat akun userbot.
+
+- `/menu` — buka panel tombol di chat bot:
+  - 📤 Kirim Pesan (dengan preview + tombol Kirim/Ubah)
+  - 🗂 Kelola Grup (daftar, toggle, hapus, hapus semua, scan, tambah, 🧵 Set Topic tanpa ketik ID)
+  - 🧩 Cluster Promosi (pindah grup ke cluster, lihat grup per cluster)
+  - ⏰ Jadwal (tambah `cluster HH:MM pesan`, toggle, test, hapus)
+  - 👥 User (daftar, tambah, hapus, ubah role, aktif/nonaktif)
+  - 📊 Status, 📜 Log Kirim, ❓ Bantuan
+- `/batal` — batalkan input yang sedang ditunggu
+
+### Cluster Promosi & Jadwal per Cluster
+- `/cluster list` — ringkasan cluster
+- `/cluster show <no>` — grup di cluster tertentu
+- `/cluster set <chat_id> <no>` — pindahkan grup ke cluster
+- `/schedule add [cluster] <HH:MM> <pesan>` — jadwal (tanpa cluster = cluster 1)
+
+### Set Topic Tanpa Ketik ID
+- `/addtopic` (kirim di dalam topic forum) — grup + topic otomatis tersimpan
+- Atau panel: `/menu` ➜ 🗂 Kelola Grup ➜ 🧵 Set Topic (pilih grup → tap topic)
+
+### Lain-lain
+- Promo mendukung format kutip (blockquote) — teks dibungkus `<blockquote>...</blockquote>` dan dikirim dengan parse_mode HTML
+- Library: **pyrofork 2.3.69** (Pyrogram 2.0.106 lama kurang lengkap)
+- `.env` berisi `API_ID`, `API_HASH`, `BOT_TOKEN`, `TIMEZONE`, `MIN_DELAY`, `MAX_DELAY` (lihat `.env.example`)

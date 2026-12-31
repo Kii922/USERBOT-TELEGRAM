@@ -16,6 +16,14 @@ from config import MIN_DELAY, MAX_DELAY
 logger = logging.getLogger(__name__)
 
 
+def _parse_mode_for(text: str):
+    """Teks yang berisi tag HTML (mis. <blockquote>) -> HTML, selain itu None (default markdown)."""
+    t = (text or "").lower()
+    if any(tag in t for tag in ("<blockquote", "</blockquote", "<b>", "</b>", "<i>", "</i>", "<code>", "<a href")):
+        return ParseMode.HTML
+    return None
+
+
 class SendResult:
     """Hasil pengiriman pesan ke semua grup."""
 
@@ -78,14 +86,14 @@ async def send_to_groups(
                     chat_id,
                     caption=text if text else None,
                     reply_to_message_id=topic_id if topic_id else None,
-                    parse_mode=ParseMode.HTML,
+                    parse_mode=_parse_mode_for(text) or ParseMode.HTML,
                 )
             else:
                 await client.send_message(
                     chat_id,
                     text,
                     reply_to_message_id=topic_id if topic_id else None,
-                    parse_mode=ParseMode.HTML,
+                    parse_mode=_parse_mode_for(text) or ParseMode.HTML,
                 )
 
             status = "success"
