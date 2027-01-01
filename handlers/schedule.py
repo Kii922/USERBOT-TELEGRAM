@@ -11,6 +11,7 @@ from database import (
 )
 from sender import send_to_groups
 from auth import authorize
+from days import norm_days, label_days
 
 logger = logging.getLogger(__name__)
 
@@ -51,10 +52,10 @@ async def _list_schedules(message: Message):
         return
 
     text = "**Daftar Jadwal Pesan:**\n\n"
-    for index, (schedule_id, msg_text, time, is_active, cluster) in enumerate(schedules, 1):
+    for index, (schedule_id, msg_text, time, is_active, cluster, days) in enumerate(schedules, 1):
         status = "✅" if is_active else "❌"
         preview = msg_text[:50] + "..." if len(msg_text) > 50 else msg_text
-        text += f"{index}. {status} **{time}** (Cluster {cluster}) — `{preview}`\n"
+        text += f"{index}. {status} **{time}** (Cluster {cluster} · {label_days(days)}) — `{preview}`\n"
 
     text += "\n**Gunakan nomor urutan (1,2,3...) untuk command:**\n/schedule on <no> — Aktifkan\n/schedule off <no> — Nonaktifkan\n/schedule remove <no> — Hapus\n/schedule test <no> — Test"
     await message.reply(text)
@@ -72,67 +73,70 @@ async def _add_schedule(message: Message, parts: list[str]):
     """Tambah jadwal pesan baru.
 
     Format:
-      /schedule add <HH:MM> <pesan>            -> Cluster 1 (default)
-      /schedule add <cluster> <HH:MM> <pesan>  -> Cluster tertentu
+      /schedule add <HH:MM> <pesan>                     -> Cluster 1, setiap hari
+      /schedule add <cluster> <HH:MM> <pesan>           -> Cluster tertentu, setiap hari
+      /schedule add <cluster> <hari> <HH:MM> <pesan>    -> hari: senin,rabu,jumat / 1,3,5 / setiap
     """
     if len(parts) < 4:
         await message.reply(
-            "Gunakan: /schedule add [cluster] <HH:MM> <pesan>\n"
+            "Gunakan: /schedule add [cluster] [hari] <HH:MM> <pesan>\n"
             "Contoh: /schedule add 09:30 Assalamualaikum\n"
-            "Contoh: /schedule add 2 05:00 Promo subuh (Cluster 2)"
+            "Contoh: /schedule add 2 05:00 Promo subuh\n"
+            "Contoh: /schedule add 1 senin,kamis 12:35 Promo (Cluster 1, Senin & Kamis)"
         )
         return
 
+    tokens = list(parts[2:])
+    # cari token jam (mengandung ':')
+    time = None
+    idx_time = None
+    for i, tok in enumerate(tokens):
+        if ":" in tok and tok.split(":")[0].isdigit():
+            time = tok
+            idx_time = i
+            break
+    if time is None:
+        await message.reply("Format jam tidak valid. Gunakan HH:MM (contoh: 09:30)")
+        return
+
+    before = tokens[:idx_time]
     cluster = 1
-    idx_time = 2
-    idx_text = 3
-
-    # Kalau parts[2] bukan format jam, anggap itu nomor cluster
-    if ":" not in parts[2]:
-        if parts[2].isdigit():
-            cluster = int(parts[2])
-            if cluster < 1:
-                await message.reply("Nomor cluster minimal 1.")
-                return
-            idx_time = 3
-            idx_text = 4
-            if len(parts) <= idx_text:
-                await message.reply(
-                    "Gunakan: /schedule add <cluster> <HH:MM> <pesan>\n"
-                    "Contoh: /schedule add 2 05:00 Promo subuh"
-                )
-                return
+    days = "all"
+    for tok in before:
+        low = tok.lower()
+        if low.isdigit() and cluster == 1:
+            cluster = int(low)
         else:
-            await message.reply("Format jam tidak valid. Gunakan HH:MM (contoh: 09:30)")
-            return
+            days = norm_days(low)
 
-    # Validasi + normalisasi jam (biar "9:5" jadi "09:05")
+    if cluster < 1:
+        await message.reply("Nomor cluster minimal 1.")
+        return
+
     try:
-        hours, minutes = map(int, parts[idx_time].split(":"))
+        hours, minutes = map(int, time.split(":"))
         if not (0 <= hours < 24 and 0 <= minutes < 60):
             raise ValueError
     except (ValueError, IndexError):
         await message.reply("Format jam tidak valid. Gunakan HH:MM (contoh: 09:30)")
         return
     schedule_time = f"{hours:02d}:{minutes:02d}"
-    msg_text = " ".join(parts[idx_text:]).strip()
-
+    msg_text = " ".join(tokens[idx_time + 1:]).strip()
     if not msg_text:
         await message.reply("Pesan tidak boleh kosong.")
         return
 
-    # Cek cluster punya grup atau belum (info saja, tetap boleh)
     grup = await get_groups_by_cluster(cluster)
-
-    schedule_id = await add_schedule(msg_text, schedule_time, cluster)
+    sid = await add_schedule(msg_text, schedule_time, cluster, days)
     info_grup = f"{len(grup)} grup" if grup else "belum ada grup (set dulu via /cluster set)"
     await message.reply(
         f"✅ Jadwal ditambahkan!\n\n"
-        f"ID: `{schedule_id}`\n"
+        f"ID: `{sid}`\n"
         f"Cluster: **{cluster}** ({info_grup})\n"
-        f"Waktu: **{schedule_time}**\n"
+        f"Jam: **{schedule_time}**\n"
+        f"Hari: **{label_days(days)}**\n"
         f"Pesan: `{msg_text}`\n\n"
-        f"Bot akan mengirim ke grup Cluster {cluster} pada jam tersebut setiap hari."
+        f"Bot akan mengirim ke grup Cluster {cluster} pada jam tersebut ({label_days(days)})."
     )
 
 
@@ -205,7 +209,7 @@ async def _test_schedule(client: Client, message: Message, parts: list[str]):
         await message.reply(f"Jadwal nomor `{index}` tidak ditemukan.")
         return
     
-    schedule_id, msg_text, stime, is_active, cluster = schedule_data
+    schedule_id, msg_text, stime, is_active, cluster, days = schedule_data
     
     if not is_active:
         await message.reply(f"Jadwal nomor `{index}` tidak aktif. Aktifkan dulu dengan /schedule on {index}")

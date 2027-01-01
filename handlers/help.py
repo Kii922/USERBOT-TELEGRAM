@@ -44,6 +44,7 @@ Contoh: Cluster 1 grup A & B (jam 10:00, 13:00), Cluster 2 grup C (jam 05:00)
 `/schedule list` — Lihat daftar jadwal pesan (nomor 1,2,3...)
 `/schedule add <HH:MM> <pesan>` — Tambah jadwal (Cluster 1)
 `/schedule add <cluster> <HH:MM> <pesan>` — Tambah jadwal untuk cluster tertentu
+`/schedule add <cluster> <hari> <HH:MM> <pesan>` — Jadwal di hari tertentu (mis. `senin,kamis` / `1,4` / `setiap`)
 `/schedule test <nomor>` — Test trigger jadwal secara manual
 `/schedule on <nomor>` — Aktifkan jadwal
 `/schedule off <nomor>` — Nonaktifkan jadwal

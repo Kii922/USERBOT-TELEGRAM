@@ -27,6 +27,7 @@ from database import (
     get_recent_logs,
 )
 from sender import send_to_groups
+from days import norm_days, label_days
 
 logger = logging.getLogger(__name__)
 
@@ -150,24 +151,30 @@ def register_ui_handlers(app: Client, promo_client=None):
                 await src.edit_text(msg, reply_markup=_kb([[("🔙 Cluster", "ui:clusters")]]))
 
             elif action == "sched_add":
-                # format: <cluster> <HH:MM> <pesan>  (cluster boleh kosong -> 1)
-                parts = text.split(maxsplit=2)
-                cluster = 1
-                if ":" not in parts[0]:
-                    cluster = int(parts[0])
-                    parts = parts[1:]
-                    if len(parts) < 2:
-                        await src.edit_text("Format: `<cluster> <HH:MM> <pesan>`",
-                                            reply_markup=_kb([[("🔙 Jadwal", "ui:schedules")]]))
-                        return
-                time_raw, msg_text = parts[0], parts[1]
+                # format: [cluster] [hari] <HH:MM> <pesan>
+                toks = text.split()
+                ti = next((i for i, t in enumerate(toks) if ":" in t and t.split(":")[0].isdigit()), None)
+                if ti is None or ti + 1 >= len(toks):
+                    await src.edit_text(
+                        "Format: `[cluster] [hari] <HH:MM> <pesan>`\nContoh: `1 10:00 Promo` atau `1 senin,kamis 10:00 Promo`",
+                        reply_markup=_kb([[("🔙 Jadwal", "ui:schedules")]]),
+                    )
+                    return
+                cluster, days = 1, "all"
+                for t in toks[:ti]:
+                    if t.isdigit() and cluster == 1:
+                        cluster = int(t)
+                    else:
+                        days = norm_days(t)
+                time_raw = toks[ti]
+                msg_text = " ".join(toks[ti + 1:]).strip()
                 hh, mm = map(int, time_raw.split(":"))
                 if not (0 <= hh < 24 and 0 <= mm < 60):
                     raise ValueError("jam")
                 stime = f"{hh:02d}:{mm:02d}"
-                sid = await add_schedule(msg_text, stime, cluster)
+                sid = await add_schedule(msg_text, stime, cluster, days)
                 await src.edit_text(
-                    f"✅ Jadwal ditambahkan\nID: `{sid}` | Cluster **{cluster}** | Jam **{stime}**\nPesan: `{msg_text}`",
+                    f"✅ Jadwal ditambahkan\nID: `{sid}` | Cluster **{cluster}** | Jam **{stime}** | Hari **{label_days(days)}**\nPesan: `{msg_text}`",
                     reply_markup=_kb([[("🔙 Jadwal", "ui:schedules")]]),
                 )
 
@@ -525,9 +532,9 @@ def register_ui_handlers(app: Client, promo_client=None):
                 txt = "**⏰ Jadwal Pesan**\n\nBelum ada jadwal."
             else:
                 txt = "**⏰ Daftar Jadwal Pesan**\n\n"
-                for i, (sid, mtext, stime, is_active, cluster) in enumerate(schedules, 1):
+                for i, (sid, mtext, stime, is_active, cluster, days) in enumerate(schedules, 1):
                     preview = mtext[:40] + ("..." if len(mtext) > 40 else "")
-                    txt += f"{i}. {'✅' if is_active else '❌'} **{stime}** (Cluster {cluster}) — `{preview}`\n"
+                    txt += f"{i}. {'✅' if is_active else '❌'} **{stime}** (Cluster {cluster} · {label_days(days)}) — `{preview}`\n"
                     rows.append([
                         (f"{'⏸ Off' if is_active else '▶️ On'} #{i}", f"ui:sched_toggle:{sid}:{0 if is_active else 1}"),
                         (f"🧪 Test #{i}", f"ui:sched_test:{sid}"),
@@ -540,10 +547,11 @@ def register_ui_handlers(app: Client, promo_client=None):
             _pending[uid] = {"action": "sched_add", "msg": cq.message}
             return await cq.message.edit_text(
                 "**➕ Tambah Jadwal**\n\n"
-                "Format: `<cluster> <HH:MM> <pesan>`\n"
-                "Contoh: `1 10:00 Promo pagi`\n"
-                "Contoh: `2 05:00 Promo subuh`\n\n"
-                "Kalau tanpa cluster, otomatis Cluster 1: `10:00 Promo pagi`",
+                "Format: `[cluster] [hari] <HH:MM> <pesan>`\n"
+                "Contoh: `1 10:00 Promo pagi` (setiap hari)\n"
+                "Contoh: `2 05:00 Promo subuh`\n"
+                "Contoh: `1 senin,rabu,jumat 10:00 Promo` (hari tertentu)\n"
+                "Hari: senin selasa rabu kamis jumat sabtu minggu (atau 1-7, atau `setiap`)",
                 reply_markup=_kb([[("🔙 Jadwal", "ui:schedules")]]),
             )
 
@@ -554,9 +562,9 @@ def register_ui_handlers(app: Client, promo_client=None):
             schedules = await get_all_schedules()
             rows = [[("➕ Tambah Jadwal", "ui:sched_add")]]
             txt = "**⏰ Daftar Jadwal Pesan**\n\n"
-            for i, (s_id, mtext, stime, is_active, cluster) in enumerate(schedules, 1):
+            for i, (s_id, mtext, stime, is_active, cluster, days) in enumerate(schedules, 1):
                 preview = mtext[:40] + ("..." if len(mtext) > 40 else "")
-                txt += f"{i}. {'✅' if is_active else '❌'} **{stime}** (Cluster {cluster}) — `{preview}`\n"
+                txt += f"{i}. {'✅' if is_active else '❌'} **{stime}** (Cluster {cluster} · {label_days(days)}) — `{preview}`\n"
                 rows.append([
                     (f"{'⏸ Off' if is_active else '▶️ On'} #{i}", f"ui:sched_toggle:{s_id}:{0 if is_active else 1}"),
                     (f"🧪 Test #{i}", f"ui:sched_test:{s_id}"),
@@ -571,9 +579,9 @@ def register_ui_handlers(app: Client, promo_client=None):
             schedules = await get_all_schedules()
             rows = [[("➕ Tambah Jadwal", "ui:sched_add")]]
             txt = "**⏰ Daftar Jadwal Pesan**\n\n" if schedules else "**⏰ Jadwal Pesan**\n\nBelum ada jadwal."
-            for i, (s_id, mtext, stime, is_active, cluster) in enumerate(schedules, 1):
+            for i, (s_id, mtext, stime, is_active, cluster, days) in enumerate(schedules, 1):
                 preview = mtext[:40] + ("..." if len(mtext) > 40 else "")
-                txt += f"{i}. {'✅' if is_active else '❌'} **{stime}** (Cluster {cluster}) — `{preview}`\n"
+                txt += f"{i}. {'✅' if is_active else '❌'} **{stime}** (Cluster {cluster} · {label_days(days)}) — `{preview}`\n"
                 rows.append([
                     (f"{'⏸ Off' if is_active else '▶️ On'} #{i}", f"ui:sched_toggle:{s_id}:{0 if is_active else 1}"),
                     (f"🧪 Test #{i}", f"ui:sched_test:{s_id}"),
@@ -588,7 +596,7 @@ def register_ui_handlers(app: Client, promo_client=None):
             target = next((x for x in schedules if x[0] == sid), None)
             if not target:
                 return await cq.answer("Jadwal tidak ditemukan", show_alert=True)
-            _, mtext, stime, is_active, cluster = target
+            _, mtext, stime, is_active, cluster, days = target
             await cq.message.edit_text(f"🧪 Testing jadwal **{stime}** (Cluster {cluster})...")
             result = await send_to_groups(_promo(client), mtext, cluster=cluster)
             return await cq.message.edit_text(

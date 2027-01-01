@@ -37,7 +37,8 @@ async def init_db():
                 is_active INTEGER DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 last_sent TIMESTAMP DEFAULT NULL,
-                cluster INTEGER DEFAULT 1
+                cluster INTEGER DEFAULT 1,
+                days TEXT DEFAULT 'all'
             )
         """)
         await db.execute("""
@@ -70,6 +71,7 @@ async def _migrate_columns(db):
         ],
         "scheduled_messages": [
             ("cluster", "INTEGER DEFAULT 1"),
+            ("days", "TEXT DEFAULT 'all'"),
         ],
     }
     for table, columns in migrations.items():
@@ -246,12 +248,12 @@ async def add_groups_bulk(groups: list[tuple[int, str, bool]]) -> int:
 
 # ==================== Scheduled Messages ====================
 
-async def add_schedule(message_text: str, schedule_time: str, cluster: int = 1) -> int:
-    """Tambah jadwal pesan untuk cluster tertentu. Return schedule ID."""
+async def add_schedule(message_text: str, schedule_time: str, cluster: int = 1, days: str = "all") -> int:
+    """Tambah jadwal pesan untuk cluster tertentu + hari tertentu ('all' atau '1,3,5'). Return schedule ID."""
     async with aiosqlite.connect(DB_PATH) as db:
         cursor = await db.execute(
-            "INSERT INTO scheduled_messages (message_text, schedule_time, cluster) VALUES (?, ?, ?)",
-            (message_text, schedule_time, int(cluster)),
+            "INSERT INTO scheduled_messages (message_text, schedule_time, cluster, days) VALUES (?, ?, ?, ?)",
+            (message_text, schedule_time, int(cluster), str(days or "all")),
         )
         await db.commit()
         return cursor.lastrowid
@@ -262,11 +264,11 @@ async def get_all_schedules() -> list[tuple[int, str, str, int]]:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
-            "SELECT id, message_text, schedule_time, is_active, cluster FROM scheduled_messages ORDER BY schedule_time"
+            "SELECT id, message_text, schedule_time, is_active, cluster, days FROM scheduled_messages ORDER BY schedule_time"
         )
         rows = await cursor.fetchall()
         return [
-            (row["id"], row["message_text"], row["schedule_time"], row["is_active"], row["cluster"] or 1)
+            (row["id"], row["message_text"], row["schedule_time"], row["is_active"], row["cluster"] or 1, row["days"] or "all")
             for row in rows
         ]
 
@@ -276,10 +278,10 @@ async def get_active_schedules() -> list[tuple[int, str, str]]:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
-            "SELECT id, message_text, schedule_time, cluster FROM scheduled_messages WHERE is_active = 1"
+            "SELECT id, message_text, schedule_time, cluster, days FROM scheduled_messages WHERE is_active = 1"
         )
         rows = await cursor.fetchall()
-        return [(row["id"], row["message_text"], row["schedule_time"], row["cluster"] or 1) for row in rows]
+        return [(row["id"], row["message_text"], row["schedule_time"], row["cluster"] or 1, row["days"] or "all") for row in rows]
 
 
 async def remove_schedule(schedule_id: int) -> bool:

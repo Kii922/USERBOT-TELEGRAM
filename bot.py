@@ -5,6 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from pyrogram import Client
 from config import API_ID, API_HASH, SESSION_NAME, BOT_TOKEN
+from days import norm_days, match_days, label_days
 from database import init_db, get_active_schedules, update_schedule_sent
 from handlers import register_all_handlers
 from auth import set_owner_id
@@ -68,8 +69,10 @@ async def schedule_checker(client: Client, owner_id: int):
 
             schedules = await get_active_schedules()
 
-            for schedule_id, message_text, schedule_time, cluster in schedules:
+            for schedule_id, message_text, schedule_time, cluster, days in schedules:
                 if not _is_due(current_time, schedule_time):
+                    continue
+                if not match_days(days, now.isoweekday()):
                     continue
 
                 execution_key = f"{schedule_id}_{current_date}"
@@ -88,7 +91,7 @@ async def schedule_checker(client: Client, owner_id: int):
 
                     notif_text = (
                         f"⏰ **Jadwal terkirim**\n"
-                        f"ID: `{schedule_id}` | Cluster: **{cluster}** | Jam: **{schedule_time}**\n"
+                        f"ID: `{schedule_id}` | Cluster: **{cluster}** | Jam: **{schedule_time}** | Hari: **{label_days(days)}**\n"
                         f"Terkirim: **{len(result.success)}/{result.total}**\n"
                         f"Pesan: `{message_text[:120]}`"
                     )
